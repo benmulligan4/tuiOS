@@ -371,8 +371,21 @@ fn render_left_pane(
     // App list
     let available_rows = area.height as usize;
 
+    // Scroll the app list just enough to keep the cursor inside the rows left below the header
+    let list_height = available_rows.saturating_sub(lines.len());
+    let mut scroll = state.left_scroll.get();
+    if list_height > 0 {
+        if state.left_cursor < scroll {
+            scroll = state.left_cursor;
+        } else if state.left_cursor >= scroll + list_height {
+            scroll = state.left_cursor + 1 - list_height;
+        }
+        scroll = scroll.min(state.left_visible_rows.len().saturating_sub(list_height));
+    }
+    state.left_scroll.set(scroll);
+
     use super::state::LeftRowKind;
-    for (i, row) in state.left_visible_rows.iter().enumerate() {
+    for (i, row) in state.left_visible_rows.iter().enumerate().skip(scroll) {
         if lines.len() >= available_rows {
             break;
         }
@@ -1470,5 +1483,43 @@ fn readme_button_label(state: &AppStoreState) -> String {
         "[⇩] READMEs queued — waiting for the install queue".to_string()
     } else {
         "[⇩] Download All READMEs".to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_store::state::LeftRowKind;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn draw_left(state: &AppStoreState, registered: &HashMap<String, Value>, height: u16) -> String {
+        let mut terminal = Terminal::new(TestBackend::new(30, height)).unwrap();
+        terminal
+            .draw(|f| render_left_pane(f, f.area(), state, registered))
+            .unwrap();
+        let buf = terminal.backend().buffer().clone();
+        buf.content().iter().map(|c| c.symbol()).collect()
+    }
+
+    #[test]
+    fn left_list_scrolls_to_keep_cursor_visible() {
+        let mut registered = HashMap::new();
+        let mut state = AppStoreState::new();
+        for i in 0..30 {
+            let key = format!("app{i:02}");
+            registered.insert(key.clone(), serde_json::json!({ "label": format!("App {i:02}") }));
+            state.left_visible_rows.push(LeftRowKind::App(key));
+        }
+
+        state.left_cursor = 25;
+        let screen = draw_left(&state, &registered, 12);
+        assert!(screen.contains("» ") && screen.contains("App 25"));
+        assert!(!screen.contains("App 00"));
+
+        // Moving back up scrolls the list back to the top
+        state.left_cursor = 0;
+        let screen = draw_left(&state, &registered, 12);
+        assert!(screen.contains("App 00"));
+        assert_eq!(state.left_scroll.get(), 0);
     }
 }

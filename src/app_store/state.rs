@@ -115,7 +115,8 @@ pub enum LeftRowKind {
 pub struct AppStoreState {
     pub focus: AppStoreFocus,
     pub left_cursor: usize,
-    pub left_scroll: usize,
+    /// First visible app-list row; the renderer moves it to keep the cursor on screen
+    pub left_scroll: std::cell::Cell<usize>,
     pub right_scroll: usize,
     pub sort_mode: SortMode,
     /// Group the app list under collapsible category headers, with the active
@@ -195,7 +196,7 @@ impl AppStoreState {
         Self {
             focus: AppStoreFocus::LeftPane,
             left_cursor: 0,
-            left_scroll: 0,
+            left_scroll: std::cell::Cell::new(0),
             right_scroll: 0,
             sort_mode: SortMode::AtoZ,
             group_by_category: true,
