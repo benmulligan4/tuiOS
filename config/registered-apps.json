@@ -13,15 +13,14 @@
     ],
     "pre_installed": false,
     "install_methods": [
+      "global",
       "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "failed_install_methods": [
-      "global"
-    ]
+    "failed_install_methods": []
   },
   "absorb": {
     "label": "absorb",
@@ -44,7 +43,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "absorb"
+    "bin_name": "absorb",
+    "failed_install_methods": []
   },
   "alphai-tui": {
     "label": "alphai-tui",
@@ -67,7 +67,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "alphai-tui"
+    "bin_name": "alphai-tui",
+    "failed_install_methods": []
   },
   "basilk": {
     "label": "basilk",
@@ -90,7 +91,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "basilk"
+    "bin_name": "basilk",
+    "failed_install_methods": []
   },
   "battleship-rs": {
     "label": "Battleship.rs",
@@ -130,14 +132,14 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "git",
-      "local"
+      "global"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
     "failed_install_methods": [
-      "global"
+      "git",
+      "local"
     ]
   },
   "bluetui": {
@@ -153,15 +155,14 @@
       "bluetui"
     ],
     "pre_installed": false,
-    "install_methods": [
-      "git",
-      "local"
-    ],
+    "install_methods": [],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
     "failed_install_methods": [
-      "global"
+      "global",
+      "git",
+      "local"
     ]
   },
   "bottom": {
@@ -179,13 +180,15 @@
     "pre_installed": false,
     "install_methods": [
       "global",
-      "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "btm"
+    "bin_name": "btm",
+    "failed_install_methods": [
+      "git"
+    ]
   },
   "brew-explorer": {
     "label": "brew-explorer",
@@ -232,7 +235,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "budget-tracker"
+    "bin_name": "budget-tracker",
+    "failed_install_methods": []
   },
   "caligula": {
     "label": "caligula",
@@ -248,15 +252,14 @@
     ],
     "pre_installed": false,
     "install_methods": [
+      "global",
       "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "failed_install_methods": [
-      "global"
-    ]
+    "failed_install_methods": []
   },
   "chess-tui": {
     "approved": true,
@@ -269,17 +272,18 @@
     "crate_name": "chess-tui",
     "default_window_mode": "embedded",
     "description": "A free, open-source terminal chess game. Play with a friend locally, against any UCI chess engine (e.g. Stockfish), or online via Lichess. Features local 2-player mode, engine integration, Lichess multiplayer, helper menu, and custom skins. Runs on macOS, Linux, and Windows.",
-    "install_methods": [
-      "global",
-      "git",
-      "local"
-    ],
+    "install_methods": [],
     "label": "Chess TUI",
     "license": "MIT",
     "pre_installed": false,
     "repository": "https://github.com/thomas-mauran/chess-tui",
     "supports_embedded": true,
-    "version": "2.7.1"
+    "version": "2.7.1",
+    "failed_install_methods": [
+      "global",
+      "git",
+      "local"
+    ]
   },
   "columbus": {
     "label": "columbus",
@@ -294,15 +298,14 @@
       "columbus"
     ],
     "pre_installed": false,
-    "install_methods": [
-      "git",
-      "local"
-    ],
+    "install_methods": [],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
     "failed_install_methods": [
-      "global"
+      "global",
+      "git",
+      "local"
     ]
   },
   "connect-four": {
@@ -319,13 +322,15 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "global",
       "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false
+    "approved": false,
+    "failed_install_methods": [
+      "global"
+    ]
   },
   "csvlens": {
     "label": "csvlens",
@@ -348,7 +353,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "csvlens"
+    "bin_name": "csvlens",
+    "failed_install_methods": []
   },
   "dua-cli": {
     "label": "dua-cli",
@@ -370,7 +376,8 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false
+    "approved": false,
+    "failed_install_methods": []
   },
   "edamame": {
     "label": "edamame",
@@ -392,7 +399,8 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false
+    "approved": false,
+    "failed_install_methods": []
   },
   "exabind": {
     "label": "exabind",
@@ -408,14 +416,14 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
     "failed_install_methods": [
-      "global"
+      "global",
+      "git"
     ]
   },
   "fileview": {
@@ -433,13 +441,15 @@
     "pre_installed": false,
     "install_methods": [
       "global",
-      "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "fv"
+    "bin_name": "fv",
+    "failed_install_methods": [
+      "git"
+    ]
   },
   "gitui": {
     "label": "gitui",
@@ -479,15 +489,14 @@
     ],
     "pre_installed": false,
     "install_methods": [
+      "global",
       "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "failed_install_methods": [
-      "global"
-    ]
+    "failed_install_methods": []
   },
   "inertia": {
     "label": "Inertia",
@@ -535,7 +544,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "logss"
+    "bin_name": "logss",
+    "failed_install_methods": []
   },
   "mirador": {
     "label": "mirador",
@@ -558,7 +568,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "mirador"
+    "bin_name": "mirador",
+    "failed_install_methods": []
   },
   "myx": {
     "label": "myx",
@@ -574,14 +585,16 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "global",
-      "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "myx"
+    "bin_name": "myx",
+    "failed_install_methods": [
+      "global",
+      "git"
+    ]
   },
   "netscanner": {
     "label": "netscanner",
@@ -597,14 +610,16 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "global",
-      "git",
-      "local"
+      "global"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "netscanner"
+    "bin_name": "netscanner",
+    "failed_install_methods": [
+      "git",
+      "local"
+    ]
   },
   "orbit-tui": {
     "label": "orbit-tui",
@@ -627,7 +642,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "orbit"
+    "bin_name": "orbit",
+    "failed_install_methods": []
   },
   "planner123": {
     "label": "Planner123",
@@ -674,7 +690,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "quick-note"
+    "bin_name": "quick-note",
+    "failed_install_methods": []
   },
   "sigye": {
     "approved": true,
@@ -697,7 +714,8 @@
     "pre_installed": true,
     "repository": "https://github.com/am2rican5/sigye",
     "supports_embedded": true,
-    "version": "0.6.0"
+    "version": "0.6.0",
+    "failed_install_methods": []
   },
   "splashboard": {
     "label": "splashboard",
@@ -713,14 +731,16 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "global",
-      "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "splashboard"
+    "bin_name": "splashboard",
+    "failed_install_methods": [
+      "global",
+      "git"
+    ]
   },
   "spotatui": {
     "label": "spotatui",
@@ -735,15 +755,16 @@
       "spotatui"
     ],
     "pre_installed": false,
-    "install_methods": [
-      "global",
-      "git",
-      "local"
-    ],
+    "install_methods": [],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "spotatui"
+    "bin_name": "spotatui",
+    "failed_install_methods": [
+      "global",
+      "git",
+      "local"
+    ]
   },
   "sxtetris": {
     "approved": false,
@@ -766,7 +787,8 @@
     "pre_installed": false,
     "repository": "https://github.com/shixinhuang99/sxtetris",
     "supports_embedded": false,
-    "version": "unknown"
+    "version": "unknown",
+    "failed_install_methods": []
   },
   "tetris-tui": {
     "approved": false,
@@ -789,7 +811,8 @@
     "pre_installed": false,
     "repository": "https://github.com/Axyl1410/tetris-tui",
     "supports_embedded": true,
-    "version": "unknown"
+    "version": "unknown",
+    "failed_install_methods": []
   },
   "tickrs": {
     "label": "tickrs",
@@ -812,7 +835,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "tickrs"
+    "bin_name": "tickrs",
+    "failed_install_methods": []
   },
   "tui-journal": {
     "label": "tui-journal",
@@ -835,7 +859,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "tjournal"
+    "bin_name": "tjournal",
+    "failed_install_methods": []
   },
   "tuitar": {
     "label": "Tuitar",
@@ -851,14 +876,16 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "global",
-      "git",
-      "local"
+      "global"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "approved": false,
-    "bin_name": "tuitar"
+    "bin_name": "tuitar",
+    "failed_install_methods": [
+      "git",
+      "local"
+    ]
   },
   "tuxedo": {
     "label": "tuxedo",
@@ -904,7 +931,10 @@
     "pre_installed": false,
     "repository": "https://github.com/palerdot/wordl-rs",
     "supports_embedded": true,
-    "version": "unknown"
+    "version": "unknown",
+    "failed_install_methods": [
+      "global"
+    ]
   },
   "work-tuimer": {
     "label": "work-tuimer",
@@ -926,6 +956,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false
+    "approved": false,
+    "failed_install_methods": []
   }
 }
