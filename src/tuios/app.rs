@@ -34,6 +34,7 @@ use crate::task_manager;
 use crate::touchscreen;
 use crate::utilities::logging;
 use crate::app_store;
+use crate::app_store::readme_manager::{ReadmeOrigin, ReadmeView};
 
 // ---------------------------------------------------------------------------
 // Navbar definition
@@ -1344,6 +1345,8 @@ fn handle_main_key(
                 ss.install_dialog_failed.clear();
                 ss.retry_item_id = None;
                 ss.pending_install_key = None;
+            } else if ss.readme_focused() {
+                close_readme(state, registered_apps);
             } else if ss.browser.active {
                 // Close browser sub-views first, then browser itself
                 use crate::app_store::awesome_ratatui_manager::BrowserFocus;
@@ -1363,7 +1366,7 @@ fn handle_main_key(
                     BrowserFocus::CollapseToggle => {
                         ss.browser.focus = BrowserFocus::List;
                     }
-                    BrowserFocus::RepoButton => {
+                    BrowserFocus::RepoButton | BrowserFocus::ReadmeButton => {
                         ss.browser.focus = BrowserFocus::List;
                     }
                     BrowserFocus::List => {
@@ -1698,6 +1701,272 @@ fn ui_lock_popup(state: &mut TuiosState) {
     ));
 }
 
+// ---------------------------------------------------------------------------
+// README viewer — Details pane and Awesome Ratatui browser
+// ---------------------------------------------------------------------------
+
+/// Close the README viewer and put the cursor back on the button that opened it.
+fn close_readme(
+    state: &mut TuiosState,
+    registered_apps: &std::collections::HashMap<String, Value>,
+) {
+    use crate::app_store::state::InstallStatus;
+
+    let ss = &mut state.app_store;
+    let Some(view) = ss.readme.take() else { return };
+    logging::info(&format!("README: closed viewer for {}", view.label));
+    match view.origin {
+        ReadmeOrigin::Details => {
+            let status = ss.install_statuses.get(&view.key).cloned().unwrap_or(InstallStatus::NotInstalled);
+            ss.right_action_cursor =
+                app_store::page::readme_action_index(&status, registered_apps.get(&view.key));
+            ss.in_right_actions = true;
+            ss.ensure_action_visible();
+        }
+        ReadmeOrigin::Browser => {
+            ss.browser.action_cursor = app_store::awesome_ratatui_page::BROWSER_README_ACTION;
+        }
+    }
+}
+
+/// Keys for the open README: ↑↓ scroll, ←→ pick a button, Enter presses it, q goes back.
+fn handle_readme_key(
+    action: Action,
+    state: &mut TuiosState,
+    registered_apps: &std::collections::HashMap<String, Value>,
+) {
+    use crate::app_store::readme_manager::{BUTTONS, BUTTON_BACK, BUTTON_MDTUI, BUTTON_REFRESH};
+
+    let Some(view) = state.app_store.readme.as_mut() else { return };
+    match action {
+        Action::Up => view.scroll_by(-1),
+        Action::Down => view.scroll_by(1),
+        Action::Right => {
+            if view.button_cursor + 1 < BUTTONS.len() {
+                view.button_cursor += 1;
+            }
+        }
+        Action::Left => {
+            if view.button_cursor > 0 {
+                view.button_cursor -= 1;
+            } else if matches!(view.origin, ReadmeOrigin::Details) {
+                // Like Left anywhere else in Details; the README stays open for this app
+                state.app_store.focus = crate::app_store::state::AppStoreFocus::LeftPane;
+                state.app_store.in_right_actions = false;
+            } else {
+                close_readme(state, registered_apps);
+            }
+        }
+        Action::Back => close_readme(state, registered_apps),
+        Action::Enter => {
+            let button = view.button_cursor;
+            match button {
+                BUTTON_BACK => close_readme(state, registered_apps),
+                BUTTON_REFRESH => {
+                    if !view.is_fetching() {
+                        logging::info(&format!("README: refreshing {}", view.label));
+                        view.refresh();
+                    }
+                }
+                BUTTON_MDTUI => open_readme_in_mdtui(state, registered_apps),
+                _ => {}
+            }
+        }
+        _ => {}
+    }
+}
+
+/// "Open in md-tui": open the downloaded README in md-tui, or offer to install it.
+fn open_readme_in_mdtui(
+    state: &mut TuiosState,
+    registered_apps: &std::collections::HashMap<String, Value>,
+) {
+    use crate::app_store::readme_manager::MDTUI_KEY;
+    use crate::app_store::state::{ConfirmAction, InstallStatus};
+
+    // Launching an app leaves the App Store, which the UI lock forbids
+    if state.app_store.ui_locked() {
+        ui_lock_popup(state);
+        return;
+    }
+    let ss = &mut state.app_store;
+    let Some(view) = ss.readme.as_ref() else { return };
+    let Some(path) = view.cache_file() else {
+        state.popup = Some(("There's no downloaded README to open yet".to_string(), Instant::now()));
+        return;
+    };
+    let slug = view.slug.clone().unwrap_or_else(|| view.label.clone());
+
+    let installed = ss
+        .install_statuses
+        .get(MDTUI_KEY)
+        .is_some_and(|s| !matches!(s, InstallStatus::NotInstalled));
+    if installed {
+        ss.pending_readme_launch = Some((path, slug));
+    } else if registered_apps.contains_key(MDTUI_KEY) {
+        logging::info("README: md-tui isn't installed — offering to install it");
+        ss.confirm_dialog = Some(ConfirmAction::InstallMdTui);
+        ss.confirm_cursor = 0;
+    } else {
+        logging::warn("README: md-tui is missing from registered-apps.json");
+        state.popup = Some((
+            "md-tui isn't in the App Store — install it with: cargo install md-tui".to_string(),
+            Instant::now(),
+        ));
+    }
+}
+
+/// "Yes" on the install-md-tui prompt.
+fn queue_mdtui_install(
+    state: &mut TuiosState,
+    registered_apps: &std::collections::HashMap<String, Value>,
+) {
+    use crate::app_store::readme_manager::MDTUI_KEY;
+    use crate::app_store::state::InstallLocation;
+
+    let Some(meta) = registered_apps.get(MDTUI_KEY) else { return };
+    let location = app_store::actions::install_methods_for(meta)
+        .first()
+        .copied()
+        .unwrap_or(InstallLocation::Global);
+    logging::info("README: queueing md-tui install");
+    enqueue_job(
+        state,
+        registered_apps,
+        MDTUI_KEY,
+        crate::app_store::queue::QueueOp::Install(location),
+    );
+}
+
+/// Browser "Download All READMEs": one queue job for every missing or stale README.
+fn queue_readme_download(state: &mut TuiosState) {
+    use crate::app_store::queue::{QueueOp, READMES_QUEUE_KEY};
+
+    match state.app_store.queue.enqueue(READMES_QUEUE_KEY, "READMEs", QueueOp::DownloadReadmes) {
+        Ok(_) => {
+            state.app_store.queue.clamp_cursor();
+            logging::info("README: queued download of all READMEs");
+            state.popup = Some((
+                "Queued: Download READMEs → downloads/readmes — progress shows in the App Store terminal"
+                    .to_string(),
+                Instant::now(),
+            ));
+        }
+        Err(msg) => state.popup = Some((msg, Instant::now())),
+    }
+}
+
+/// Start the queued README download: every App Store repo plus the Awesome Ratatui list.
+fn start_readme_download(
+    state: &mut TuiosState,
+    registered_apps: &std::collections::HashMap<String, Value>,
+    id: u64,
+) {
+    use crate::app_store::readme_manager::{self, DownloadJob, ReadmeProgress};
+
+    let store_urls: Vec<String> = registered_apps
+        .values()
+        .filter_map(|m| m.get("repository").and_then(|v| v.as_str()))
+        .filter(|u| !u.trim().is_empty())
+        .map(str::to_string)
+        .collect();
+    // The browser's list if it's loaded; otherwise the worker loads it (cache or network)
+    let awesome: Vec<String> = state
+        .app_store
+        .browser
+        .apps
+        .iter()
+        .map(|a| a.repo_url.clone())
+        .filter(|u| !u.trim().is_empty())
+        .collect();
+    let awesome_urls = (!awesome.is_empty()).then_some(awesome);
+
+    if let Some(item) = state.app_store.queue.item_by_id_mut(id) {
+        item.push_log(format!(
+            "▸ Downloading READMEs → {}",
+            readme_manager::readmes_dir().display()
+        ));
+    }
+    logging::info(&format!(
+        "README: download-all started ({} App Store repos, {})",
+        store_urls.len(),
+        match &awesome_urls {
+            Some(u) => format!("{} Awesome Ratatui repos", u.len()),
+            None => "Awesome Ratatui list to load".to_string(),
+        }
+    ));
+
+    let progress = ReadmeProgress::default();
+    state.app_store.readme_progress = Some(progress.clone());
+    readme_manager::spawn_download_all(DownloadJob {
+        store_urls,
+        awesome_urls,
+        progress,
+        output: state.app_store.thread_output.clone(),
+        done: state.app_store.thread_done.clone(),
+        success: state.app_store.thread_success.clone(),
+        warning: state.app_store.thread_warning.clone(),
+    });
+}
+
+/// Open a downloaded README in md-tui, honouring its window mode. Quitting an
+/// embedded md-tui brings the App Store back.
+fn launch_readme_in_mdtui(
+    state: &mut TuiosState,
+    sessions: &mut Sessions,
+    registered_apps: &std::collections::HashMap<String, Value>,
+    path: &std::path::Path,
+    slug: &str,
+) {
+    use crate::app_store::readme_manager::MDTUI_KEY;
+
+    let meta = registered_apps.get(MDTUI_KEY);
+    let category = meta
+        .and_then(|m| m.get("category"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("Other");
+    let mut cmd = app_store::actions::resolve_launch_cmd(MDTUI_KEY, category, meta, None);
+    if cmd.is_empty() {
+        logging::error("README: md-tui is installed but no runnable mdt binary was found");
+        state.popup = Some(("Couldn't find the md-tui binary (mdt)".to_string(), Instant::now()));
+        return;
+    }
+    cmd.push(path.to_string_lossy().into_owned());
+    let label = format!("md-tui — {}", slug);
+    logging::info(&format!("README: opening {} in md-tui", path.display()));
+
+    if app_store::actions::get_window_mode(MDTUI_KEY, meta) == "fullscreen" {
+        launch_in_window(state, sessions, MDTUI_KEY, &label, SessionKind::App, cmd, false);
+        return;
+    }
+    match sessions.launch_pty(MDTUI_KEY, &label, SessionKind::App, &cmd) {
+        Some(id) => {
+            show_session(state, sessions, id);
+            state.app_store.readme_return = Some(id);
+        }
+        None => {
+            logging::error("README: could not start md-tui in a terminal");
+            state.popup = Some(("Could not start md-tui".to_string(), Instant::now()));
+        }
+    }
+}
+
+/// When the md-tui opened from the README viewer quits, go back to the App Store.
+fn return_from_readme_mdtui(state: &mut TuiosState, sessions: &Sessions) {
+    let Some(id) = state.app_store.readme_return else { return };
+    let live = sessions.get(id).is_some_and(|s| s.is_live() && !s.is_stopping());
+    if !live {
+        state.app_store.readme_return = None;
+        if state.active_app.is_none() && state.active_page.is_none() {
+            state.active_page = Some("appstore".to_string());
+            state.focus = FocusTarget::Main;
+        }
+    } else if sessions.foreground != Some(id) {
+        // The user moved on to something else; don't yank them back later
+        state.app_store.readme_return = None;
+    }
+}
+
 fn handle_appstore_key(
     action: Action,
     state: &mut TuiosState,
@@ -1744,6 +2013,14 @@ fn handle_appstore_key(
                             ),
                             Instant::now(),
                         ));
+                    }
+                    state.app_store.confirm_cursor = 0;
+                    return;
+                }
+
+                if matches!(confirm, ConfirmAction::InstallMdTui) {
+                    if ss.confirm_cursor == 0 {
+                        queue_mdtui_install(state, registered_apps);
                     }
                     state.app_store.confirm_cursor = 0;
                     return;
@@ -2076,6 +2353,10 @@ fn handle_appstore_key(
                 }
                 return;
             }
+            if ss.readme_focused() {
+                handle_readme_key(action, state, registered_apps);
+                return;
+            }
             if ss.in_right_actions {
                 let status = ss.selected_app_key()
                     .and_then(|k| ss.install_statuses.get(k))
@@ -2341,7 +2622,7 @@ fn start_queue_retry(
 
     let location = match op {
         QueueOp::Install(loc) => loc,
-        QueueOp::Uninstall { .. } => {
+        QueueOp::Uninstall { .. } | QueueOp::DownloadReadmes => {
             let msg = match state.app_store.queue.retry(index) {
                 Ok(m) | Err(m) => m,
             };
@@ -2457,7 +2738,19 @@ fn handle_appstore_action(
     }
 
     // Offset cursor for installed apps (Run button takes index 0)
-    let cursor = if is_installed { ss.right_action_cursor - 1 } else { ss.right_action_cursor };
+    let mut cursor = if is_installed { ss.right_action_cursor - 1 } else { ss.right_action_cursor };
+
+    // "Open README" sits right below "Open Repository"; the buttons after it shift by one
+    let readme_cursor = app_store::page::open_repo_action_offset(&status, Some(meta)) + 1;
+    if cursor == readme_cursor {
+        let label = meta.get("label").and_then(|v| v.as_str()).unwrap_or(&key).to_string();
+        let repo = meta.get("repository").and_then(|v| v.as_str()).unwrap_or("");
+        ss.readme = Some(ReadmeView::open(ReadmeOrigin::Details, &key, &label, repo));
+        return;
+    }
+    if cursor > readme_cursor {
+        cursor -= 1;
+    }
 
     // Window mode toggle is the last button for installed apps that support embedded
     let supports_embed = app_store::actions::supports_embedded(Some(meta));
@@ -2684,6 +2977,12 @@ fn start_queue_item(
         None => return,
     };
 
+    // Not tied to one app, so it skips the registry lookup below
+    if matches!(op, QueueOp::DownloadReadmes) {
+        start_readme_download(state, registered_apps, id);
+        return;
+    }
+
     // The app may have been registered from the browser after the job was queued
     if !registered_apps.contains_key(&key) {
         *registered_apps = registry::load_registered_apps();
@@ -2744,6 +3043,8 @@ fn start_queue_item(
                 warning,
             );
         }
+        // Started above
+        QueueOp::DownloadReadmes => {}
     }
 }
 
@@ -2775,6 +3076,30 @@ fn finish_queue_item(
         .lock()
         .ok()
         .and_then(|w| w.clone());
+
+    // READMEs don't touch install state, so none of the refreshes below are needed
+    if matches!(op, QueueOp::DownloadReadmes) {
+        state.app_store.readme_progress = None;
+        if let Some(item) = state.app_store.queue.item_by_id_mut(id) {
+            item.status = if succeeded { QueueStatus::Done } else { QueueStatus::Failed };
+            item.note = match (&warning, succeeded) {
+                (Some(w), _) => Some(w.clone()),
+                (None, false) => Some("No READMEs could be downloaded — see the log".to_string()),
+                (None, true) => None,
+            };
+            item.push_log(if succeeded {
+                format!("✓ {} {} complete", op.verb(), label)
+            } else {
+                format!("✗ {} {} failed", op.verb(), label)
+            });
+        }
+        if succeeded {
+            logging::info("README: download-all finished");
+        } else {
+            logging::error("README: download-all failed");
+        }
+        return false;
+    }
 
     let mut log_extra: Vec<String> = Vec::new();
     let mut note: Option<String> = None;
@@ -2869,6 +3194,8 @@ fn finish_queue_item(
                 _ => {}
             }
         }
+        // Finished above
+        QueueOp::DownloadReadmes => {}
     }
 
     if let Some(item) = state.app_store.queue.item_by_id_mut(id) {
@@ -2926,6 +3253,7 @@ fn open_awesome_ratatui_browser(ss: &mut crate::app_store::state::AppStoreState)
     ss.browser.cursor = 0;
     ss.browser.scroll = 0;
     ss.browser.action_cursor = 0;
+    ss.readme = None;
 
     match awesome_ratatui_manager::load_or_fetch() {
         Ok((apps, ts)) => {
@@ -2982,7 +3310,7 @@ fn handle_browser_key(
                     ss.browser.focus = BrowserFocus::SearchBar;
                 }
                 Action::Down => {
-                    ss.browser.focus = BrowserFocus::CollapseToggle;
+                    ss.browser.focus = BrowserFocus::ReadmeButton;
                 }
                 Action::Enter => {
                     app_store::actions::open_url(awesome_ratatui_manager::REPO_URL);
@@ -2993,10 +3321,27 @@ fn handle_browser_key(
                 _ => {}
             }
         }
-        BrowserFocus::CollapseToggle => {
+        BrowserFocus::ReadmeButton => {
             match action {
                 Action::Up => {
                     ss.browser.focus = BrowserFocus::RepoButton;
+                }
+                Action::Down => {
+                    ss.browser.focus = BrowserFocus::CollapseToggle;
+                }
+                Action::Enter => {
+                    queue_readme_download(state);
+                }
+                Action::Back => {
+                    ss.browser.focus = BrowserFocus::List;
+                }
+                _ => {}
+            }
+        }
+        BrowserFocus::CollapseToggle => {
+            match action {
+                Action::Up => {
+                    ss.browser.focus = BrowserFocus::ReadmeButton;
                 }
                 Action::Down => {
                     ss.browser.focus = BrowserFocus::DescriptionToggle;
@@ -3104,6 +3449,10 @@ fn handle_browser_key(
             }
         }
         BrowserFocus::Actions => {
+            if ss.readme_focused() {
+                handle_readme_key(action, state, registered_apps);
+                return;
+            }
             let app = ss.browser.selected_app().cloned();
             let app = match app {
                 Some(a) => a,
@@ -3174,6 +3523,9 @@ fn handle_browser_action(
             if !app.repo_url.is_empty() {
                 app_store::actions::open_url(&app.repo_url);
             }
+        }
+        "Open README" => {
+            ss.readme = Some(ReadmeView::open(ReadmeOrigin::Browser, &app.repo_url, &app.name, &app.repo_url));
         }
         "Add to App Store" => {
             awesome_ratatui_manager::add_to_registered(&app);
@@ -3426,6 +3778,11 @@ fn run_app() -> bool {
             }
         }
 
+        // "Open in md-tui" from the README viewer
+        if let Some((path, slug)) = state.app_store.pending_readme_launch.take() {
+            launch_readme_in_mdtui(&mut state, &mut sessions, &registered_apps, &path, &slug);
+        }
+
         // Leaving an app for a page, a dashboard or another app parks it in the background
         if state.active_app.is_none() {
             sessions.foreground = None;
@@ -3504,6 +3861,7 @@ fn run_app() -> bool {
         task_manager::metrics::watch(pids, discover, tm_open);
         let events = sessions.pump();
         apply_session_events(&mut state, &mut sessions, events);
+        return_from_readme_mdtui(&mut state, &sessions);
         let alerts = task_manager::metrics::take_alerts();
         if !alerts.is_empty() {
             state.popup = Some((alerts.join(" · "), Instant::now()));
@@ -3517,6 +3875,7 @@ fn run_app() -> bool {
             &mut apps_registry,
             &mut nav_items,
         );
+        state.app_store.pump_readme();
 
         // Handle deferred sync request (triggered when opening app store or refresh button)
         if state.needs_sync {
@@ -4034,6 +4393,30 @@ fn run_app() -> bool {
             }
         }
 
+        // ---- Intercept: page through an open README (PgUp/PgDn, Shift+↑/↓, Space, Home/End) ----
+        if state.focus == FocusTarget::Main
+            && matches!(state.active_page.as_deref(), Some("appstore"))
+            && state.app_store.readme_focused()
+        {
+            use crossterm::event::{KeyCode, KeyModifiers};
+            if let Some(view) = state.app_store.readme.as_mut() {
+                let shifted = key_event.modifiers.contains(KeyModifiers::SHIFT);
+                let page = view.page_size();
+                let handled = match key_event.code {
+                    KeyCode::PageUp | KeyCode::Char('W') => Some(view.scroll_by(-page)),
+                    KeyCode::Up if shifted => Some(view.scroll_by(-page)),
+                    KeyCode::PageDown | KeyCode::Char(' ') | KeyCode::Char('S') => Some(view.scroll_by(page)),
+                    KeyCode::Down if shifted => Some(view.scroll_by(page)),
+                    KeyCode::Home => Some(view.scroll = 0),
+                    KeyCode::End => Some(view.scroll_to_end()),
+                    _ => None,
+                };
+                if handled.is_some() {
+                    continue;
+                }
+            }
+        }
+
         // When terminal output is focused, Up/Down/W/S scroll it
         if state.settings.terminal_focused
             && state.focus == FocusTarget::Main
@@ -4372,16 +4755,18 @@ fn run_app() -> bool {
         if action == Action::Quit {
             // Don't quit tuiOS when in the app store — close the page instead
             if matches!(state.active_page.as_deref(), Some("appstore")) {
-                if state.app_store.ui_locked() {
-                    ui_lock_popup(&mut state);
-                    continue;
-                }
                 if state.focus == FocusTarget::Navbar {
+                    if state.app_store.ui_locked() {
+                        ui_lock_popup(&mut state);
+                        continue;
+                    }
                     // Esc from navbar while appstore is open: close appstore
                     state.active_page = None;
                     continue;
                 }
-                // Fall through to handle_main_key below
+                // Fall through to handle_main_key below. It closes dialogs and sub-views
+                // (README, browser, panes) first and only applies the UI lock when Esc
+                // would leave the App Store.
             } else if state.focus == FocusTarget::Main
                 && matches!(state.active_page.as_deref(), Some("system") | Some("taskmanager"))
                 && task_manager::keys::close_overlay(&mut state)

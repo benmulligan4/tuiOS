@@ -75,6 +75,8 @@ pub enum ConfirmAction {
     UninstallLocal(String),
     UninstallChoose(String),
     ClearQueue,
+    /// "Open in md-tui" was chosen but md-tui isn't installed
+    InstallMdTui,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -178,6 +180,14 @@ pub struct AppStoreState {
     pub failed_installs: HashSet<String>,
     /// Awesome Ratatui browser state
     pub browser: super::awesome_ratatui_manager::BrowserState,
+    /// README viewer open in the Details pane or the browser's detail view
+    pub readme: Option<super::readme_manager::ReadmeView>,
+    /// Progress of the running "Download READMEs" job, shown on the browser button
+    pub readme_progress: Option<super::readme_manager::ReadmeProgress>,
+    /// Cached README for the main loop to open in md-tui: (file, slug)
+    pub pending_readme_launch: Option<(std::path::PathBuf, String)>,
+    /// md-tui session opened from the viewer; closing it returns to the App Store
+    pub readme_return: Option<u64>,
 }
 
 impl AppStoreState {
@@ -231,6 +241,10 @@ impl AppStoreState {
             pre_install_bins: HashSet::new(),
             failed_installs: HashSet::new(),
             browser: super::awesome_ratatui_manager::BrowserState::new(),
+            readme: None,
+            readme_progress: None,
+            pending_readme_launch: None,
+            readme_return: None,
         }
     }
 
@@ -315,6 +329,50 @@ impl AppStoreState {
     /// True while a job is running or waiting to run — drives the UI lock.
     pub fn ui_locked(&self) -> bool {
         self.queue.is_active()
+    }
+
+    /// True when keys should go to the open README viewer.
+    pub fn readme_focused(&self) -> bool {
+        use super::awesome_ratatui_manager::BrowserFocus;
+        use super::readme_manager::ReadmeOrigin;
+        let Some(view) = &self.readme else { return false };
+        if self.confirm_dialog.is_some() || self.install_location_dialog {
+            return false;
+        }
+        match view.origin {
+            ReadmeOrigin::Browser => self.browser.active && self.browser.focus == BrowserFocus::Actions,
+            ReadmeOrigin::Details => {
+                !self.browser.active && self.focus == AppStoreFocus::RightPane && !self.details_minimised()
+            }
+        }
+    }
+
+    /// Per-tick upkeep: pick up finished fetches and close a viewer whose app is no
+    /// longer the one selected.
+    pub fn pump_readme(&mut self) {
+        use super::awesome_ratatui_manager::BrowserFocus;
+        use super::readme_manager::ReadmeOrigin;
+        match self.readme.as_mut() {
+            Some(view) => {
+                view.poll();
+            }
+            None => return,
+        }
+        let Some(view) = &self.readme else { return };
+        let keep = match view.origin {
+            ReadmeOrigin::Details => {
+                !self.browser.active && self.selected_app_key().is_some_and(|k| *k == view.key)
+            }
+            ReadmeOrigin::Browser => {
+                self.browser.active
+                    && self.browser.focus == BrowserFocus::Actions
+                    && self.browser.selected_app().is_some_and(|a| a.repo_url == view.key)
+            }
+        };
+        if !keep {
+            crate::utilities::logging::info(&format!("README: closed viewer for {}", view.label));
+            self.readme = None;
+        }
     }
 
     /// The terminal and queue panes appear together, and only when there is

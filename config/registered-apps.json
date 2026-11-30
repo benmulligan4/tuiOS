@@ -547,6 +547,30 @@
     "bin_name": "logss",
     "failed_install_methods": []
   },
+  "md-tui": {
+    "label": "md-tui",
+    "description": "Markdown renderer in the terminal. The App Store's README viewer can open READMEs in it.",
+    "category": "Files, Data, and Documents",
+    "author": "henriklovhaug",
+    "version": "unknown",
+    "license": "AGPL-3.0",
+    "repository": "https://github.com/henriklovhaug/md-tui",
+    "crate_name": "md-tui",
+    "cmd": [
+      "mdt"
+    ],
+    "pre_installed": false,
+    "install_methods": [
+      "global",
+      "git",
+      "local"
+    ],
+    "default_window_mode": "embedded",
+    "supports_embedded": true,
+    "approved": true,
+    "bin_name": "mdt",
+    "failed_install_methods": []
+  },
   "mirador": {
     "label": "mirador",
     "description": "A personal dashboard with world clocks, calendar, weather, tasks, notes, a market watchlist and live CPU and network graphs.",

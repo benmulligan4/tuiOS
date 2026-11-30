@@ -15,7 +15,8 @@ use ratatui::{
 };
 use serde_json::Value;
 
-use super::queue::QueueStatus;
+use super::queue::{QueueOp, QueueStatus};
+use super::readme_manager::ReadmeOrigin;
 use super::state::{AppStoreFocus, AppStoreState, ConfirmAction, InstallStatus};
 
 /// Width of the install queue column.
@@ -116,6 +117,10 @@ pub fn render(
             &state.browser,
             registered,
             &state.install_statuses,
+            state.readme.as_ref(),
+            &readme_button_label(state),
+            accent,
+            page_focused && state.readme_focused(),
         );
     } else if state.queue_visible() {
         // A collapsed pane is a single line, so it must not claim a percentage
@@ -149,7 +154,7 @@ pub fn render(
                 page_label(pane_block(details_title, right_focused, btype, accent)),
                 right_sections[0],
             );
-            render_right_pane(frame, right_sections[0], state, registered);
+            render_right_pane(frame, right_sections[0], state, registered, accent, right_focused);
         }
 
         let bottom_area = right_sections[1];
@@ -198,7 +203,7 @@ pub fn render(
             page_label(pane_block(" Details ", right_focused, btype, accent)),
             full_right_area,
         );
-        render_right_pane(frame, full_right_area, state, registered);
+        render_right_pane(frame, full_right_area, state, registered, accent, right_focused);
     }
 
     // Render overlay dialogs
@@ -472,6 +477,8 @@ fn render_right_pane(
     area: Rect,
     state: &AppStoreState,
     registered: &HashMap<String, Value>,
+    accent: Color,
+    focused: bool,
 ) {
     let right_inner = area.inner(Margin { horizontal: 2, vertical: 1 });
 
@@ -488,6 +495,16 @@ fn render_right_pane(
             return;
         }
     };
+
+    // "Open README" swaps the details for the README until Back is chosen
+    if let Some(view) = state
+        .readme
+        .as_ref()
+        .filter(|v| matches!(v.origin, ReadmeOrigin::Details) && v.key == selected_key)
+    {
+        super::readme_page::render_readme(frame, right_inner, view, accent, focused && state.readme_focused());
+        return;
+    }
 
     let meta = match registered.get(&selected_key) {
         Some(m) => m,
@@ -769,6 +786,7 @@ fn render_right_pane(
     lines.push(Line::from(""));
 
     push_action!("  [ Open Repository ]", accent_style);
+    push_action!("  [ Open README ]", accent_style);
 
     match &install_status {
         InstallStatus::NotInstalled => {}
@@ -1198,6 +1216,12 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
             format!("Are you sure you want to uninstall {}?", n),
             Color::Red,
         ),
+        ConfirmAction::InstallMdTui => (
+            " Install md-tui ",
+            "md-tui isn't installed. Add it to the install queue? Choose Open in md-tui again once it has installed."
+                .to_string(),
+            Color::Cyan,
+        ),
     };
 
     if is_choose {
@@ -1234,8 +1258,10 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
         }
         frame.render_widget(Paragraph::new(lines), inner);
     } else {
-        let width = (msg.len() + 6).min(area.width as usize) as u16;
-        let height = 5;
+        let wrapped = wrap_text(&msg, (area.width as usize).saturating_sub(8).clamp(10, 60));
+        let longest = wrapped.iter().map(|l| l.chars().count()).max().unwrap_or(0);
+        let width = (longest + 6).min(area.width as usize) as u16;
+        let height = (wrapped.len() as u16 + 4).min(area.height);
         let popup_rect = Rect {
             x: area.x + (area.width.saturating_sub(width)) / 2,
             y: area.y + (area.height.saturating_sub(height)) / 2,
@@ -1261,16 +1287,17 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
         } else {
             Style::default().fg(Color::Green)
         };
-        let lines = vec![
-            Line::from(Span::styled(format!("  {}", msg), Style::default().fg(Color::White))),
-            Line::from(""),
-            Line::from(vec![
-                Span::styled("     ", Style::default()),
-                Span::styled(" Yes ", yes_style),
-                Span::styled("    ", Style::default()),
-                Span::styled(" No ", no_style),
-            ]),
-        ];
+        let mut lines: Vec<Line> = wrapped
+            .iter()
+            .map(|l| Line::from(Span::styled(format!("  {}", l), Style::default().fg(Color::White))))
+            .collect();
+        lines.push(Line::from(""));
+        lines.push(Line::from(vec![
+            Span::styled("     ", Style::default()),
+            Span::styled(" Yes ", yes_style),
+            Span::styled("    ", Style::default()),
+            Span::styled(" No ", no_style),
+        ]));
         frame.render_widget(Paragraph::new(lines), inner);
     }
 }
@@ -1391,14 +1418,57 @@ pub fn action_count(status: &InstallStatus, meta: Option<&Value>) -> usize {
     let mode_btn = if !matches!(status, InstallStatus::NotInstalled) && supports_embed { 1 } else { 0 };
     let remove_btn = if !is_approved && matches!(status, InstallStatus::NotInstalled) { 1 } else { 0 };
     let base = match status {
-        InstallStatus::NotInstalled => 2,  // Install, Open Repo
+        InstallStatus::NotInstalled => 3,  // Install, Open Repo, Open README
         InstallStatus::Global(_) => {
-            if supports_local { 4 } else { 3 }
+            if supports_local { 5 } else { 4 }
         }
         InstallStatus::Local(_) => {
-            if supports_global { 4 } else { 3 }
+            if supports_global { 5 } else { 4 }
         }
-        InstallStatus::Both(_, _) => 5,
+        InstallStatus::Both(_, _) => 6,
     };
     run_btn + base + mode_btn + remove_btn + favourite_btn
+}
+
+/// Index of "Open Repository" among the actions after Run (non-built-in apps).
+/// "Open README" always sits directly below it.
+pub fn open_repo_action_offset(status: &InstallStatus, meta: Option<&Value>) -> usize {
+    match status {
+        InstallStatus::NotInstalled => 1,
+        InstallStatus::Global(_) => {
+            if meta.map(super::actions::supports_downloads_install).unwrap_or(false) { 2 } else { 1 }
+        }
+        InstallStatus::Local(_) => {
+            if meta.map(super::actions::supports_path_install).unwrap_or(true) { 2 } else { 1 }
+        }
+        InstallStatus::Both(_, _) => 2,
+    }
+}
+
+/// Cursor position of the "Open README" button in the Details pane.
+pub fn readme_action_index(status: &InstallStatus, meta: Option<&Value>) -> usize {
+    let run_btn = usize::from(!matches!(status, InstallStatus::NotInstalled));
+    run_btn + open_repo_action_offset(status, meta) + 1
+}
+
+/// Label for the browser's "Download READMEs" button, with live progress.
+fn readme_button_label(state: &AppStoreState) -> String {
+    if let Some(progress) = &state.readme_progress {
+        let (done, total) = progress.counts();
+        return if total > 0 {
+            format!("[⇩] Downloading READMEs {}/{}", done, total)
+        } else {
+            "[⇩] Downloading READMEs…".to_string()
+        };
+    }
+    let queued = state
+        .queue
+        .items
+        .iter()
+        .any(|i| matches!(i.op, QueueOp::DownloadReadmes) && i.status == QueueStatus::Pending);
+    if queued {
+        "[⇩] READMEs queued — waiting for the install queue".to_string()
+    } else {
+        "[⇩] Download All READMEs".to_string()
+    }
 }

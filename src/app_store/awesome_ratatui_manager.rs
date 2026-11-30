@@ -42,6 +42,8 @@ struct Cache {
 pub enum BrowserFocus {
     SearchBar,
     RepoButton,
+    /// "Download READMEs" — queues every missing or stale README
+    ReadmeButton,
     CollapseToggle,
     DescriptionToggle,
     List,

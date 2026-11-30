@@ -12,7 +12,11 @@ use ratatui::{
 use serde_json::Value;
 
 use super::awesome_ratatui_manager::{AwesomeApp, BrowserFocus, BrowserState, RowKind};
+use super::readme_manager::{ReadmeOrigin, ReadmeView};
 use super::state::InstallStatus;
+
+/// Index of "Open README" in `build_browser_actions` — always right after Open Repository.
+pub const BROWSER_README_ACTION: usize = 1;
 
 fn matches_query(app: &AwesomeApp, query: &str) -> bool {
     query.is_empty()
@@ -26,6 +30,10 @@ pub fn render_browser(
     browser: &BrowserState,
     registered: &HashMap<String, Value>,
     statuses: &HashMap<String, InstallStatus>,
+    readme: Option<&ReadmeView>,
+    readme_button: &str,
+    accent: Color,
+    readme_focused: bool,
 ) {
     let inner = area.inner(Margin { horizontal: 1, vertical: 0 });
 
@@ -62,11 +70,19 @@ pub fn render_browser(
     }
 
     if browser.focus == BrowserFocus::Actions {
-        render_app_detail(frame, inner, browser, registered, statuses);
+        // An open README takes over the detail view for the app it belongs to
+        let open = readme.filter(|v| {
+            matches!(v.origin, ReadmeOrigin::Browser)
+                && browser.selected_app().is_some_and(|a| a.repo_url == v.key)
+        });
+        match open {
+            Some(view) => super::readme_page::render_readme(frame, inner, view, accent, readme_focused),
+            None => render_app_detail(frame, inner, browser, registered, statuses),
+        }
         return;
     }
 
-    render_app_list(frame, inner, browser, registered, statuses);
+    render_app_list(frame, inner, browser, registered, statuses, readme_button);
 }
 
 fn render_app_list(
@@ -75,6 +91,7 @@ fn render_app_list(
     browser: &BrowserState,
     registered: &HashMap<String, Value>,
     statuses: &HashMap<String, InstallStatus>,
+    readme_button: &str,
 ) {
     let mut lines: Vec<Line> = Vec::new();
 
@@ -132,6 +149,14 @@ fn render_app_list(
         " [→] Open Awesome Ratatui Repo",
         repo_style,
     )));
+
+    // Download every README (queued as one job; progress shows here while it runs)
+    let readme_style = if browser.focus == BrowserFocus::ReadmeButton {
+        Style::default().fg(Color::Black).bg(Color::Cyan)
+    } else {
+        Style::default().fg(Color::White)
+    };
+    lines.push(Line::from(Span::styled(format!(" {}", readme_button), readme_style)));
 
     // Collapse / expand all categories
     let collapse_style = if browser.focus == BrowserFocus::CollapseToggle {
@@ -429,7 +454,7 @@ fn action_button_style(selected: bool, default: Style) -> Style {
 
 /// Build the list of action labels for an app in the browser detail view.
 pub fn build_browser_actions(is_registered: bool, is_installed: bool) -> Vec<String> {
-    let mut actions = vec!["Open Repository".to_string()];
+    let mut actions = vec!["Open Repository".to_string(), "Open README".to_string()];
 
     if !is_registered {
         actions.push("Add to App Store".to_string());
