@@ -4393,6 +4393,29 @@ fn run_app() -> bool {
             }
         }
 
+        // ---- Intercept: Shift+Up/Down (or W/S) jumps between categories, or to the ends, of the app list ----
+        if state.focus == FocusTarget::Main
+            && matches!(state.active_page.as_deref(), Some("appstore"))
+            && !state.app_store.browser.active
+            && state.app_store.focus == crate::app_store::state::AppStoreFocus::LeftPane
+            && state.app_store.confirm_dialog.is_none()
+            && !state.app_store.install_location_dialog
+        {
+            use crossterm::event::{KeyCode, KeyModifiers};
+            let shifted = key_event.modifiers.contains(KeyModifiers::SHIFT);
+            let forward = match key_event.code {
+                KeyCode::Up if shifted => Some(false),
+                KeyCode::Down if shifted => Some(true),
+                KeyCode::Char('W') => Some(false),
+                KeyCode::Char('S') => Some(true),
+                _ => None,
+            };
+            if let Some(forward) = forward {
+                state.app_store.jump_left_cursor(forward);
+                continue;
+            }
+        }
+
         // ---- Intercept: page through an open README (PgUp/PgDn, Shift+↑/↓, Space, Home/End) ----
         if state.focus == FocusTarget::Main
             && matches!(state.active_page.as_deref(), Some("appstore"))

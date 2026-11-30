@@ -698,6 +698,42 @@ impl AppStoreState {
         }
     }
 
+    /// Shift+Up/Down in the app list: hop between category headers when grouped,
+    /// otherwise jump to the first/last row.
+    pub fn jump_left_cursor(&mut self, forward: bool) {
+        let len = self.left_visible_rows.len();
+        if len == 0 {
+            return;
+        }
+        let cursor = self.left_cursor.min(len - 1);
+        let target = if self.group_by_category {
+            let is_header = |r: &LeftRowKind| matches!(r, LeftRowKind::CategoryHeader(_));
+            if forward {
+                self.left_visible_rows
+                    .iter()
+                    .enumerate()
+                    .skip(cursor + 1)
+                    .find(|(_, r)| is_header(r))
+                    .map(|(i, _)| i)
+            } else {
+                self.left_visible_rows[..cursor]
+                    .iter()
+                    .rposition(is_header)
+            }
+        } else if forward {
+            Some(len - 1)
+        } else {
+            Some(0)
+        };
+
+        if let Some(idx) = target {
+            if idx != self.left_cursor {
+                self.left_cursor = idx;
+                self.reset_right_pane();
+            }
+        }
+    }
+
     /// Get the app key at the current left cursor position.
     pub fn selected_app_key(&self) -> Option<&String> {
         match self.left_visible_rows.get(self.left_cursor) {
@@ -717,5 +753,56 @@ impl AppStoreState {
             .collect();
         cats.sort();
         cats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(k: &str) -> LeftRowKind {
+        LeftRowKind::App(k.to_string())
+    }
+    fn header(c: &str) -> LeftRowKind {
+        LeftRowKind::CategoryHeader(c.to_string())
+    }
+
+    #[test]
+    fn shift_jump_moves_between_category_headers_when_grouped() {
+        let mut s = AppStoreState::new();
+        s.group_by_category = true;
+        s.left_visible_rows = vec![
+            header("A"), app("a1"), app("a2"),
+            LeftRowKind::Spacer, header("B"), app("b1"),
+            LeftRowKind::Spacer, header("C"), app("c1"),
+        ];
+        s.left_cursor = 1;
+
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 4);
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 7);
+        // No later category: stay put
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 7);
+
+        s.left_cursor = 5;
+        s.jump_left_cursor(false);
+        assert_eq!(s.left_cursor, 4);
+        s.jump_left_cursor(false);
+        assert_eq!(s.left_cursor, 0);
+    }
+
+    #[test]
+    fn shift_jump_goes_to_ends_when_ungrouped() {
+        let mut s = AppStoreState::new();
+        s.group_by_category = false;
+        s.left_visible_rows = vec![app("a"), app("b"), app("c"), app("d")];
+        s.left_cursor = 1;
+
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 3);
+        s.jump_left_cursor(false);
+        assert_eq!(s.left_cursor, 0);
     }
 }
