@@ -15,6 +15,7 @@ pub enum SortMode {
     AtoZ,
     Author,
     RecentlyInstalled,
+    Favourites,
 }
 
 impl SortMode {
@@ -23,6 +24,7 @@ impl SortMode {
         SortMode::AtoZ,
         SortMode::Author,
         SortMode::RecentlyInstalled,
+        SortMode::Favourites,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -30,6 +32,7 @@ impl SortMode {
             SortMode::AtoZ => "A to Z",
             SortMode::Author => "Author",
             SortMode::RecentlyInstalled => "Recently Installed",
+            SortMode::Favourites => "Favourites First",
         }
     }
 
@@ -38,7 +41,8 @@ impl SortMode {
         match self {
             SortMode::AtoZ => SortMode::Author,
             SortMode::Author => SortMode::RecentlyInstalled,
-            SortMode::RecentlyInstalled => SortMode::AtoZ,
+            SortMode::RecentlyInstalled => SortMode::Favourites,
+            SortMode::Favourites => SortMode::AtoZ,
         }
     }
 }
@@ -128,6 +132,7 @@ pub struct AppStoreState {
     pub sort_dropdown_cursor: usize,
     pub filter_show_installed: bool,
     pub filter_show_uninstalled: bool,
+    pub filter_favourites_only: bool,
     pub filter_categories: HashSet<String>,
     pub search_query: String,
     pub search_active: bool,
@@ -206,6 +211,7 @@ impl AppStoreState {
             sort_dropdown_cursor: 0,
             filter_show_installed: true,
             filter_show_uninstalled: true,
+            filter_favourites_only: false,
             filter_categories: HashSet::new(),
             search_query: String::new(),
             search_active: false,
@@ -250,8 +256,9 @@ impl AppStoreState {
     }
 
     /// Filter-panel cursor index of the first per-category checkbox. Rows 1..4 are
-    /// Sort, Organise by Category, Show Installed, Show Uninstalled.
-    pub const CATEGORY_FILTER_BASE: usize = 5;
+    /// Sort, Organise by Category, Show Installed, Show Uninstalled,
+    /// Favourites Only.
+    pub const CATEGORY_FILTER_BASE: usize = 6;
 
     /// Get the cursor index for the refresh button (always after panel items).
     pub fn refresh_cursor_idx(&self, registered: &HashMap<String, Value>) -> usize {
@@ -545,6 +552,11 @@ impl AppStoreState {
 
     /// Build filtered and sorted list from registered apps.
     pub fn recompute_app_list(&mut self, registered: &HashMap<String, Value>) {
+        let favourites = if self.filter_favourites_only || self.sort_mode == SortMode::Favourites {
+            super::actions::favourites()
+        } else {
+            HashSet::new()
+        };
         let mut keys: Vec<String> = registered
             .keys()
             .filter(|key| {
@@ -573,6 +585,10 @@ impl AppStoreState {
                     return false;
                 }
                 if !is_installed && !self.filter_show_uninstalled {
+                    return false;
+                }
+
+                if self.filter_favourites_only && !favourites.contains(key.as_str()) {
                     return false;
                 }
 
@@ -618,6 +634,10 @@ impl AppStoreState {
                     let tb = install_times.get(b.as_str()).copied().unwrap_or(0);
                     tb.cmp(&ta).then_with(by_name)
                 }
+                SortMode::Favourites => favourites
+                    .contains(b.as_str())
+                    .cmp(&favourites.contains(a.as_str()))
+                    .then_with(by_name),
             }
         });
 

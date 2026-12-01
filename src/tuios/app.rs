@@ -2203,6 +2203,10 @@ fn handle_appstore_key(
                                 ss.filter_show_uninstalled = !ss.filter_show_uninstalled;
                                 ss.recompute_app_list(registered_apps);
                             }
+                            5 => {
+                                ss.filter_favourites_only = !ss.filter_favourites_only;
+                                ss.recompute_app_list(registered_apps);
+                            }
                             n if n >= crate::app_store::state::AppStoreState::CATEGORY_FILTER_BASE
                                 && n < crate::app_store::state::AppStoreState::CATEGORY_FILTER_BASE
                                     + categories.len() =>
@@ -2655,6 +2659,25 @@ fn start_queue_retry(
     ss.install_location_dialog = true;
 }
 
+fn toggle_selected_favourite(
+    state: &mut TuiosState,
+    registered_apps: &std::collections::HashMap<String, Value>,
+) {
+    let Some(key) = state.app_store.selected_app_key().cloned() else { return };
+    let Some(meta) = registered_apps.get(&key) else { return };
+    if !app_store::actions::can_favourite(meta) {
+        state.popup = Some((format!("{} cannot be favourited", key), Instant::now()));
+        return;
+    }
+    let now = app_store::actions::toggle_favourite(&key);
+    state.needs_nav_rebuild = true;
+    state.app_store.recompute_app_list(registered_apps);
+    state.popup = Some((
+        format!("{} {} Favourites", key, if now { "added to" } else { "removed from" }),
+        Instant::now(),
+    ));
+}
+
 fn handle_appstore_action(
     state: &mut TuiosState,
     registered_apps: &std::collections::HashMap<String, Value>,
@@ -2678,12 +2701,7 @@ fn handle_appstore_action(
     let can_favourite = app_store::actions::can_favourite(meta);
     let total_actions = app_store::page::action_count(&status, Some(meta));
     if can_favourite && ss.right_action_cursor + 1 == total_actions {
-        let now = app_store::actions::toggle_favourite(&key);
-        state.needs_nav_rebuild = true;
-        state.popup = Some((
-            format!("{} {} Favourites", key, if now { "added to" } else { "removed from" }),
-            Instant::now(),
-        ));
+        toggle_selected_favourite(state, registered_apps);
         return;
     }
 
@@ -4768,6 +4786,26 @@ fn run_app() -> bool {
                     _ => {}
                 }
             }
+        }
+
+        // F toggles the hovered app's favourite state from the list or details pane
+        if state.focus == FocusTarget::Main
+            && matches!(state.active_page.as_deref(), Some("appstore"))
+            && !state.app_store.browser.active
+            && state.app_store.confirm_dialog.is_none()
+            && !state.app_store.install_location_dialog
+            && matches!(
+                state.app_store.focus,
+                crate::app_store::state::AppStoreFocus::LeftPane
+                    | crate::app_store::state::AppStoreFocus::RightPane
+            )
+            && matches!(
+                key_event.code,
+                crossterm::event::KeyCode::Char('f') | crossterm::event::KeyCode::Char('F')
+            )
+        {
+            toggle_selected_favourite(&mut state, &registered_apps);
+            continue;
         }
 
         let action = match map_key(key_event) {

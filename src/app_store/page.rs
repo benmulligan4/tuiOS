@@ -337,7 +337,14 @@ fn render_left_pane(
             item_style(4),
         )));
 
-        // Category filters (cursor 5..5+N-1)
+        // Favourites only (cursor 5)
+        let f_check = if state.filter_favourites_only { "[*]" } else { "[ ]" };
+        lines.push(Line::from(Span::styled(
+            format!("   {}  Favourites Only", f_check),
+            item_style(5),
+        )));
+
+        // Category filters (cursor 6..6+N-1)
         if !categories.is_empty() {
             lines.push(Line::from(Span::styled("   Categories:", label_style)));
         }
