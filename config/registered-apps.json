@@ -1,27 +1,4 @@
 {
-  "a-puzzle-a-day": {
-    "label": "a-puzzle-a-day",
-    "description": "Generate and browse all solutions to A-Puzzle-A-Day.",
-    "category": "Games",
-    "author": "mrbjarksen",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/mrbjarksen/a-puzzle-a-day",
-    "crate_name": "a-puzzle-a-day",
-    "cmd": [
-      "a-puzzle-a-day"
-    ],
-    "pre_installed": false,
-    "install_methods": [
-      "global",
-      "git",
-      "local"
-    ],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "approved": false,
-    "failed_install_methods": []
-  },
   "absorb": {
     "label": "absorb",
     "description": "Quickly read a file without moving your eyes.",
@@ -42,7 +19,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "absorb",
     "failed_install_methods": []
   },
@@ -66,7 +43,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "alphai-tui",
     "failed_install_methods": []
   },
@@ -90,57 +67,9 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "basilk",
     "failed_install_methods": []
-  },
-  "battleship-rs": {
-    "label": "Battleship.rs",
-    "description": "Terminal-based Battleship game.",
-    "category": "Games",
-    "author": "deepu105",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/deepu105/battleship-rs",
-    "crate_name": "battleship-rs",
-    "cmd": [
-      "battleship-rs"
-    ],
-    "pre_installed": false,
-    "install_methods": [
-      "git",
-      "local"
-    ],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "approved": false,
-    "failed_install_methods": [
-      "global"
-    ]
-  },
-  "bbcli": {
-    "label": "bbcli",
-    "description": "A terminal-based BBC News reader featuring a compact, numbered list interface with vim-like navigation.",
-    "category": "Reading and Learning",
-    "author": "hako",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/hako/bbcli",
-    "crate_name": "bbcli",
-    "cmd": [
-      "bbcli"
-    ],
-    "pre_installed": false,
-    "install_methods": [
-      "global"
-    ],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "approved": false,
-    "failed_install_methods": [
-      "git",
-      "local"
-    ]
   },
   "bluetui": {
     "label": "bluetui",
@@ -158,12 +87,13 @@
     "install_methods": [],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global",
       "git",
       "local"
-    ]
+    ],
+    "bin_name": "bluetui"
   },
   "bottom": {
     "label": "bottom",
@@ -184,7 +114,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "btm",
     "failed_install_methods": [
       "git"
@@ -209,10 +139,11 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
-    ]
+    ],
+    "bin_name": "brew-explorer"
   },
   "budget-tracker-tui": {
     "label": "budget-tracker-tui",
@@ -234,7 +165,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "budget-tracker",
     "failed_install_methods": []
   },
@@ -258,11 +189,11 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": []
   },
   "chess-tui": {
-    "approved": true,
+    "tuiOS_approved": true,
     "author": "thomas-mauran",
     "bin_name": "chess-tui",
     "category": "Games",
@@ -301,7 +232,7 @@
     "install_methods": [],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global",
       "git",
@@ -327,7 +258,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
     ]
@@ -352,7 +283,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "csvlens",
     "failed_install_methods": []
   },
@@ -376,7 +307,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": []
   },
   "edamame": {
@@ -399,7 +330,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": []
   },
   "exabind": {
@@ -420,7 +351,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global",
       "git"
@@ -445,7 +376,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "fv",
     "failed_install_methods": [
       "git"
@@ -470,7 +401,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
     ]
@@ -495,7 +426,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": []
   },
   "inertia": {
@@ -517,7 +448,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
     ],
@@ -543,7 +474,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "logss",
     "failed_install_methods": []
   },
@@ -567,7 +498,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": true,
+    "tuiOS_approved": true,
     "bin_name": "mdt",
     "failed_install_methods": []
   },
@@ -591,7 +522,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "mirador",
     "failed_install_methods": []
   },
@@ -613,7 +544,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "myx",
     "failed_install_methods": [
       "global",
@@ -638,36 +569,12 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "netscanner",
     "failed_install_methods": [
       "git",
       "local"
     ]
-  },
-  "orbit-tui": {
-    "label": "orbit-tui",
-    "description": "Keyboard-driven terminal system dashboard (~3MB, 0.5% CPU) with CPU, memory, disk, network, GPU, processes, and audio visualizer.",
-    "category": "System Administration",
-    "author": "ziuus",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/ziuus/orbit-tui",
-    "crate_name": "orbit-tui",
-    "cmd": [
-      "orbit"
-    ],
-    "pre_installed": false,
-    "install_methods": [
-      "global",
-      "git",
-      "local"
-    ],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "approved": false,
-    "bin_name": "orbit",
-    "failed_install_methods": []
   },
   "planner123": {
     "label": "Planner123",
@@ -688,7 +595,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
     ]
@@ -713,12 +620,12 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "quick-note",
     "failed_install_methods": []
   },
   "sigye": {
-    "approved": true,
+    "tuiOS_approved": true,
     "author": "am2rican5",
     "bin_name": "sigye",
     "category": "Dashboard",
@@ -759,7 +666,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "splashboard",
     "failed_install_methods": [
       "global",
@@ -782,7 +689,7 @@
     "install_methods": [],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "spotatui",
     "failed_install_methods": [
       "global",
@@ -790,8 +697,30 @@
       "local"
     ]
   },
+  "spotify-player": {
+    "label": "spotify-player",
+    "description": "An independently developed Spotify player with full feature parity.",
+    "category": "Music and Media",
+    "author": "aome510",
+    "version": "unknown",
+    "license": "unknown",
+    "repository": "https://github.com/aome510/spotify-player",
+    "crate_name": "spotify-player",
+    "cmd": [
+      "spotify-player"
+    ],
+    "pre_installed": false,
+    "install_methods": [
+      "global",
+      "git",
+      "local"
+    ],
+    "default_window_mode": "embedded",
+    "supports_embedded": true,
+    "approved": false
+  },
   "sxtetris": {
-    "approved": false,
+    "tuiOS_approved": false,
     "author": "shixinhuang99",
     "bin_name": "sxtetris",
     "category": "Games",
@@ -815,7 +744,7 @@
     "failed_install_methods": []
   },
   "tetris-tui": {
-    "approved": false,
+    "tuiOS_approved": false,
     "author": "Axyl1410",
     "bin_name": "tetris-tui",
     "category": "Games",
@@ -858,7 +787,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "tickrs",
     "failed_install_methods": []
   },
@@ -882,7 +811,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "tjournal",
     "failed_install_methods": []
   },
@@ -904,7 +833,7 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "bin_name": "tuitar",
     "failed_install_methods": [
       "git",
@@ -930,13 +859,13 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
     ]
   },
   "wordl-rs": {
-    "approved": false,
+    "tuiOS_approved": false,
     "author": "palerdot",
     "bin_name": "wordl",
     "category": "Games",
@@ -980,7 +909,29 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false,
+    "tuiOS_approved": false,
     "failed_install_methods": []
+  },
+  "xplr": {
+    "label": "xplr",
+    "description": "Hackable, minimal, and fast TUI file explorer.",
+    "category": "Files, Data, and Documents",
+    "author": "sayanarijit",
+    "version": "unknown",
+    "license": "unknown",
+    "repository": "https://github.com/sayanarijit/xplr",
+    "crate_name": "xplr",
+    "cmd": [
+      "xplr"
+    ],
+    "pre_installed": false,
+    "install_methods": [
+      "global",
+      "git",
+      "local"
+    ],
+    "default_window_mode": "embedded",
+    "supports_embedded": true,
+    "tuiOS_approved": false
   }
 }

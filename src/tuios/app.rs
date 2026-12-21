@@ -2912,7 +2912,7 @@ fn handle_appstore_action(
     }
 
     // Remove from App Store (for non-approved, not-installed apps — last button)
-    let is_approved = meta.get("approved").and_then(|v| v.as_bool()).unwrap_or(true);
+    let is_approved = meta.get("tuiOS_approved").and_then(|v| v.as_bool()).unwrap_or(true);
     if !is_approved && matches!(status, InstallStatus::NotInstalled) {
         let remove_cursor = total_actions - 1 - usize::from(can_favourite);
         if ss.right_action_cursor == remove_cursor {
