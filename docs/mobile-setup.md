@@ -26,7 +26,7 @@ like on a desktop.
 Install Termux (step 1 below), open it, and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/benmulligan4/TUIX/main/x/android-setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/benmulligan4/TUIX/tuiOS/x/android-setup.sh | bash
 ```
 
 This does steps 2–5 for you. It installs the build tools, clones tuiOS into
