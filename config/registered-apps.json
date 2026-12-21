@@ -676,6 +676,28 @@
     ],
     "checked": true
   },
+  "spotify-player": {
+    "label": "spotify-player",
+    "description": "An independently developed Spotify player with full feature parity.",
+    "category": "Music and Media",
+    "author": "aome510",
+    "version": "unknown",
+    "license": "unknown",
+    "repository": "https://github.com/aome510/spotify-player",
+    "crate_name": "spotify-player",
+    "cmd": [
+      "spotify-player"
+    ],
+    "pre_installed": false,
+    "install_methods": [
+      "global",
+      "git",
+      "local"
+    ],
+    "default_window_mode": "embedded",
+    "supports_embedded": true,
+    "approved": false
+  },
   "sxtetris": {
     "tuiOS_approved": false,
     "author": "shixinhuang99",
