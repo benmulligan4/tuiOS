@@ -1383,6 +1383,13 @@ pub fn failed_install_methods(meta: &Value) -> Vec<InstallLocation> {
         .collect()
 }
 
+/// True when every install method this app had has failed, so nothing is left to install with.
+pub fn all_install_methods_failed(meta: &Value) -> bool {
+    !is_builtin(meta)
+        && declared_methods(meta).is_empty()
+        && !string_list(meta, "failed_install_methods").is_empty()
+}
+
 /// Everything worth offering on a retry — the still-declared methods plus any that
 /// failed before, so the user can insist on one that was dropped.
 pub fn retry_install_methods(meta: &Value) -> Vec<InstallLocation> {

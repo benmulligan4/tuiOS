@@ -12,6 +12,7 @@ use ratatui::{layout::Rect, style::{Color, Style}, Frame};
 
 use crate::app_store::actions;
 use crate::applications::character_set::{AppAction, CharacterSetApp};
+use crate::applications::clock::{self, ClockApp, ClockKeyResult};
 use crate::applications::file_explorer::{FileExplorerAction, FileExplorerApp};
 use crate::applications::notes::{NotesApp, NotesKeyResult};
 use crate::applications::text_editor::{TextEditorAction, TextEditorApp};
@@ -32,6 +33,7 @@ const KILL_GRACE: Duration = Duration::from_secs(3);
 
 pub enum InternalApp {
     CharacterSet(CharacterSetApp),
+    Clock(ClockApp),
     FileExplorer(FileExplorerApp),
     Notes(NotesApp),
     TextEditor(TextEditorApp),
@@ -56,6 +58,11 @@ impl InternalApp {
                 app.start();
                 InternalApp::Notes(app)
             }
+            "Clock" => {
+                let mut app = ClockApp::new();
+                app.start();
+                InternalApp::Clock(app)
+            }
             _ => {
                 let mut app = CharacterSetApp::new();
                 app.start();
@@ -67,6 +74,7 @@ impl InternalApp {
     pub fn render(&mut self, frame: &mut Frame, area: Rect, border_style: Style) {
         match self {
             InternalApp::CharacterSet(app) => app.render(frame, area, border_style),
+            InternalApp::Clock(app) => app.render(frame, area, border_style),
             InternalApp::FileExplorer(app) => app.render(frame, area, border_style),
             InternalApp::Notes(app) => app.render(frame, area, border_style),
             InternalApp::TextEditor(app) => app.render(frame, area, border_style),
@@ -77,6 +85,7 @@ impl InternalApp {
     pub fn handle_key(&mut self, code: &str) -> bool {
         match self {
             InternalApp::CharacterSet(app) => matches!(app.handle_key(code), Some(AppAction::Back)),
+            InternalApp::Clock(app) => app.handle_key(code) == ClockKeyResult::Close,
             InternalApp::FileExplorer(app) => {
                 matches!(app.handle_key(code), Some(FileExplorerAction::Back))
             }
@@ -88,6 +97,7 @@ impl InternalApp {
     pub fn stop(&mut self) {
         match self {
             InternalApp::CharacterSet(app) => app.stop(),
+            InternalApp::Clock(app) => app.stop(),
             InternalApp::FileExplorer(app) => app.stop(),
             InternalApp::Notes(app) => app.stop(),
             InternalApp::TextEditor(app) => app.stop(),
@@ -100,6 +110,7 @@ impl InternalApp {
         match self {
             // Notes decides itself what Back/Q means (close dialog, leave note, quit)
             InternalApp::Notes(_) => true,
+            InternalApp::Clock(_) => true,
             InternalApp::TextEditor(app) => app.keyboard_active(),
             _ => false,
         }
@@ -245,6 +256,8 @@ pub enum SessionEvent {
     Foreground(SessionId),
     /// No window system: hand tuiOS's own terminal to this command.
     RunForeground(Vec<String>),
+    /// Something is ringing in this session (an alarm or timer); get the user's attention.
+    Attention(SessionId, String),
 }
 
 pub struct Sessions {
@@ -254,6 +267,8 @@ pub struct Sessions {
     pub foreground: Option<SessionId>,
     /// Inner size of the main container, so new PTYs start at the right size.
     pub container_size: (u16, u16),
+    /// Watches clock.json so alarms and timers ring even while Clock is closed.
+    clock_watch: clock::Watcher,
 }
 
 fn now_unix() -> u64 {
@@ -262,7 +277,9 @@ fn now_unix() -> u64 {
 
 impl Sessions {
     pub fn new() -> Self {
-        Self { list: Vec::new(), next_id: 1, foreground: None, container_size: (80, 24) }
+        // Tests must never ring the user's real alarms
+        let clock_watch = if cfg!(test) { clock::Watcher::at(std::path::PathBuf::new()) } else { clock::Watcher::new() };
+        Self { list: Vec::new(), next_id: 1, foreground: None, container_size: (80, 24), clock_watch }
     }
 
     pub fn iter(&self) -> impl Iterator<Item = &Session> {
@@ -818,7 +835,32 @@ impl Sessions {
                 _ => events.extend(self.exited_on_its_own(id, code, cfg.exit_notifications)),
             }
         }
+        events.extend(self.tick_clock());
         events
+    }
+
+    /// Let Clock ring alarms and timers in the background. Only one instance does the
+    /// ringing; when Clock isn't running at all it is started as soon as something is due.
+    fn tick_clock(&mut self) -> Vec<SessionEvent> {
+        let ticker = self
+            .list
+            .iter()
+            .filter(|s| s.is_live() && !s.is_stopping() && matches!(s.body, Body::Internal(InternalApp::Clock(_))))
+            .map(|s| s.id)
+            .min();
+        let id = match ticker {
+            Some(id) => id,
+            None if self.clock_watch.due() => {
+                logging::info("Clock: an alarm or timer is due — starting Clock");
+                self.launch_internal("Clock", "Clock")
+            }
+            None => return Vec::new(),
+        };
+        let Some(Body::Internal(InternalApp::Clock(app))) = self.get_mut(id).map(|s| &mut s.body) else { return Vec::new() };
+        app.tick()
+            .into_iter()
+            .map(|n| if n.attention { SessionEvent::Attention(id, n.text) } else { SessionEvent::Toast(n.text) })
+            .collect()
     }
 
     fn exited_on_its_own(&mut self, id: SessionId, code: Option<u32>, notify: bool) -> Vec<SessionEvent> {

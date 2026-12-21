@@ -14,7 +14,11 @@
 # config/registered-apps.json, methods that fail to "failed_install_methods".
 # An app where no method works is flagged in logs/test-registered-apps.log.
 #
-# Usage: x/test-registered-apps.sh [--app <key>] [--keep]
+# Every tested app is marked "checked": true in config/registered-apps.json and
+# is skipped on later runs. Use --all (or x/test-all-registered-apps.sh) to test
+# every app again. --app <key> always tests that app.
+#
+# Usage: x/test-registered-apps.sh [--app <key>] [--all] [--keep]
 
 set -u
 
@@ -25,11 +29,13 @@ LOG_DIR="$PROJECT_ROOT/logs"
 LOG_FILE="$LOG_DIR/test-registered-apps.log"
 
 ONLY_APP=""
+FORCE_ALL=0
 KEEP_SANDBOX=0
 
 usage() {
-    echo "Usage: $(basename "$0") [--app <key>] [--keep]"
+    echo "Usage: $(basename "$0") [--app <key>] [--all] [--keep]"
     echo "  --app <key>  Only test the given registered-apps.json key"
+    echo "  --all        Also test apps already marked as checked"
     echo "  --keep       Keep the sandbox directory instead of deleting it"
 }
 
@@ -40,6 +46,7 @@ while [ $# -gt 0 ]; do
             if [ -z "$ONLY_APP" ]; then echo "--app needs an app key"; exit 1; fi
             shift 2
             ;;
+        --all) FORCE_ALL=1; shift ;;
         --keep) KEEP_SANDBOX=1; shift ;;
         -h|--help) usage; exit 0 ;;
         *) echo "Unknown option: $1"; usage; exit 1 ;;
@@ -103,14 +110,16 @@ test_local() {
     run_logged cargo build --release --manifest-path "$target/Cargo.toml"
 }
 
-APP_LIST="$("$PY" - "$REGISTERED_JSON" "$ONLY_APP" <<'PYEOF'
+APP_LIST="$("$PY" - "$REGISTERED_JSON" "$ONLY_APP" "$FORCE_ALL" <<'PYEOF'
 import json, sys
 
-path, only = sys.argv[1], sys.argv[2]
+path, only, force = sys.argv[1], sys.argv[2], sys.argv[3] == '1'
 with open(path, encoding='utf-8') as f:
     data = json.load(f)
 for key, meta in data.items():
     if only and key != only:
+        continue
+    if meta.get('checked') and not force and not only:
         continue
     print('#'.join([
         key,
@@ -122,8 +131,12 @@ PYEOF
 )"
 
 if [ -z "$APP_LIST" ]; then
-    echo "No apps to test in $REGISTERED_JSON${ONLY_APP:+ matching '$ONLY_APP'}"
-    exit 1
+    if [ -n "$ONLY_APP" ]; then
+        echo "No app '$ONLY_APP' in $REGISTERED_JSON"
+        exit 1
+    fi
+    echo "All registered apps are already checked. Use --all to test them again."
+    exit 0
 fi
 
 echo "=== tuiOS Registered Apps Install Test ==="
@@ -205,6 +218,7 @@ with open(results_path, encoding='utf-8') as f:
         if key in data:
             data[key]['install_methods'] = methods(working)
             data[key]['failed_install_methods'] = methods(failed)
+            data[key]['checked'] = True
 
 with open(config_path, 'w', encoding='utf-8') as f:
     f.write(json.dumps(data, indent=2, ensure_ascii=False) + '\n')
