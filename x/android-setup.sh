@@ -7,7 +7,7 @@
 # Usage (inside Termux):
 #   bash x/android-setup.sh [--dir PATH] [--branch NAME] [--jobs N] [--with-api] [--skip-upgrade]
 # Or without cloning first:
-#   curl -fsSL https://raw.githubusercontent.com/benmulligan4/TUIX/main/x/android-setup.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/benmulligan4/TUIX/tuiOS/x/android-setup.sh | bash
 
 set -euo pipefail
 
