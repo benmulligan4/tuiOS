@@ -1931,6 +1931,10 @@ fn launch_readme_in_mdtui(
         state.popup = Some(("Couldn't find the md-tui binary (mdt)".to_string(), Instant::now()));
         return;
     }
+    // The cache path is relative to TUIX's cwd, but md-tui runs from elsewhere
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| {
+        std::env::current_dir().map(|d| d.join(path)).unwrap_or_else(|_| path.to_path_buf())
+    });
     cmd.push(path.to_string_lossy().into_owned());
     let label = format!("md-tui — {}", slug);
     logging::info(&format!("README: opening {} in md-tui", path.display()));
