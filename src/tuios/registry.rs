@@ -30,6 +30,7 @@ pub fn config_dir() -> PathBuf {
 /// deleted or regenerated config can never drop them from the navbar.
 const BUILTIN_APPS: &[(&str, &str, &str)] = &[
     ("CharacterSet", "Character Set", "applications::character_set"),
+    ("Clock", "Clock", "applications::clock"),
     ("FileExplorer", "File Explorer", "applications::file_explorer"),
     ("Notes", "Notes", "applications::notes"),
     ("TextEditor", "Text Editor", "applications::text_editor"),
@@ -47,6 +48,7 @@ pub const BUILTIN_DASHBOARD_CATEGORY: &str = "tuiOS Dashboards";
 /// One-line descriptions for the App Store preview pane, keyed by built-in name.
 const BUILTIN_DESCRIPTIONS: &[(&str, &str)] = &[
     ("CharacterSet", "Browse and copy Unicode characters, box-drawing glyphs and symbols."),
+    ("Clock", "Alarms, timers, a lap stopwatch, world clock with a day/night map, meeting planner and Pomodoro focus timer."),
     ("FileExplorer", "Navigate the filesystem, preview files and open them in the text editor."),
     ("TextEditor", "A lightweight editor for quick edits without leaving tuiOS."),
     ("Dashboard-1", "The default home screen — large clock, date and system greeting."),

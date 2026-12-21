@@ -26,6 +26,7 @@ use super::process_manager;
 use super::registry;
 use super::sessions::{InternalApp, Kind as SessionKind, SessionEvent, SessionId, Sessions};
 
+use crate::applications::clock::ClockKeyResult;
 use crate::applications::notes::NotesKeyResult;
 use crate::dashboards::{dashboard_1, dashboard_2};
 use crate::settings;
@@ -1300,6 +1301,22 @@ fn apply_session_events(state: &mut TuiosState, sessions: &mut Sessions, events:
             }
             SessionEvent::Foreground(id) => show_session(state, sessions, id),
             SessionEvent::RunForeground(cmd) => state.pending_foreground = Some(cmd),
+            SessionEvent::Attention(id, msg) => {
+                // Bring the ringing app forward unless that would interrupt another app,
+                // an App Store job or the shutdown dialog; the toast says where to go otherwise.
+                let busy = state.exit_confirm.is_some()
+                    || (matches!(state.active_page.as_deref(), Some("appstore")) && state.app_store.ui_locked())
+                    || state.active_app.is_some() && sessions.foreground != Some(id);
+                if busy {
+                    let label = sessions.get(id).map(|s| s.label.clone()).unwrap_or_else(|| "Clock".into());
+                    state.popup = Some((format!("{} — open {} to stop it", msg, label), Instant::now()));
+                } else {
+                    state.switcher = None;
+                    close_nav_menus(state);
+                    show_session(state, sessions, id);
+                    state.popup = Some((msg, Instant::now()));
+                }
+            }
         }
     }
 }
@@ -4495,23 +4512,40 @@ fn run_app() -> bool {
         };
         let is_toggle_key = super::keybind::matches(&key_event, &toggle_key_name);
 
-        // ---- Intercept: Notes app receives raw keys so it can take text input,
+        // ---- Intercept: Notes and Clock receive raw keys so they can take text input,
         // Ctrl shortcuts and numpad digits. The focus toggle key still works,
-        // except while Notes is capturing text and the toggle is a typable key.
+        // except while the app is capturing text and the toggle is a typable key.
         if state.focus == FocusTarget::Main && state.active_page.is_none() {
-            if let Some(InternalApp::Notes(notes)) = sessions.foreground_internal_mut() {
-                let toggle_wins = is_toggle_key
-                    && (key_event.code == crossterm::event::KeyCode::Tab || !notes.captures_text());
-                if !toggle_wins {
-                    match notes.handle_key_event(key_event) {
-                        NotesKeyResult::Handled => continue,
-                        NotesKeyResult::Close => {
-                            close_foreground(&mut state, &mut sessions);
-                            continue;
+            let is_tab = key_event.code == crossterm::event::KeyCode::Tab;
+            match sessions.foreground_internal_mut() {
+                Some(InternalApp::Notes(notes)) => {
+                    let toggle_wins = is_toggle_key && (is_tab || !notes.captures_text());
+                    if !toggle_wins {
+                        match notes.handle_key_event(key_event) {
+                            NotesKeyResult::Handled => continue,
+                            NotesKeyResult::Close => {
+                                close_foreground(&mut state, &mut sessions);
+                                continue;
+                            }
+                            NotesKeyResult::Ignored => {}
                         }
-                        NotesKeyResult::Ignored => {}
                     }
                 }
+                Some(InternalApp::Clock(clock)) => {
+                    // While ringing, every key goes to Clock so the ring can't be lost behind the navbar
+                    let toggle_wins = is_toggle_key && !clock.is_ringing() && (is_tab || !clock.captures_text());
+                    if !toggle_wins {
+                        match clock.handle_key_event(key_event) {
+                            ClockKeyResult::Handled => continue,
+                            ClockKeyResult::Close => {
+                                close_foreground(&mut state, &mut sessions);
+                                continue;
+                            }
+                            ClockKeyResult::Ignored => {}
+                        }
+                    }
+                }
+                _ => {}
             }
         }
 
