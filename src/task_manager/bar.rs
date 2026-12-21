@@ -564,10 +564,6 @@ pub fn render_bar(
     if tiles.is_empty() {
         state.task_bar.focused = false;
         state.task_bar.menu = None;
-        frame.render_widget(
-            Paragraph::new("No apps running").alignment(Alignment::Center).style(Style::default().fg(Color::DarkGray)),
-            Rect { y: info_y, height: 1, ..area },
-        );
         return None;
     }
 

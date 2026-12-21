@@ -15,6 +15,7 @@ pub enum SortMode {
     AtoZ,
     Author,
     RecentlyInstalled,
+    Favourites,
 }
 
 impl SortMode {
@@ -23,6 +24,7 @@ impl SortMode {
         SortMode::AtoZ,
         SortMode::Author,
         SortMode::RecentlyInstalled,
+        SortMode::Favourites,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -30,6 +32,7 @@ impl SortMode {
             SortMode::AtoZ => "A to Z",
             SortMode::Author => "Author",
             SortMode::RecentlyInstalled => "Recently Installed",
+            SortMode::Favourites => "Favourites First",
         }
     }
 
@@ -38,7 +41,8 @@ impl SortMode {
         match self {
             SortMode::AtoZ => SortMode::Author,
             SortMode::Author => SortMode::RecentlyInstalled,
-            SortMode::RecentlyInstalled => SortMode::AtoZ,
+            SortMode::RecentlyInstalled => SortMode::Favourites,
+            SortMode::Favourites => SortMode::AtoZ,
         }
     }
 }
@@ -75,6 +79,8 @@ pub enum ConfirmAction {
     UninstallLocal(String),
     UninstallChoose(String),
     ClearQueue,
+    /// "Open in md-tui" was chosen but md-tui isn't installed
+    InstallMdTui,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +119,8 @@ pub enum LeftRowKind {
 pub struct AppStoreState {
     pub focus: AppStoreFocus,
     pub left_cursor: usize,
-    pub left_scroll: usize,
+    /// First visible app-list row; the renderer moves it to keep the cursor on screen
+    pub left_scroll: std::cell::Cell<usize>,
     pub right_scroll: usize,
     pub sort_mode: SortMode,
     /// Group the app list under collapsible category headers, with the active
@@ -125,6 +132,7 @@ pub struct AppStoreState {
     pub sort_dropdown_cursor: usize,
     pub filter_show_installed: bool,
     pub filter_show_uninstalled: bool,
+    pub filter_favourites_only: bool,
     pub filter_categories: HashSet<String>,
     pub search_query: String,
     pub search_active: bool,
@@ -178,6 +186,14 @@ pub struct AppStoreState {
     pub failed_installs: HashSet<String>,
     /// Awesome Ratatui browser state
     pub browser: super::awesome_ratatui_manager::BrowserState,
+    /// README viewer open in the Details pane or the browser's detail view
+    pub readme: Option<super::readme_manager::ReadmeView>,
+    /// Progress of the running "Download READMEs" job, shown on the browser button
+    pub readme_progress: Option<super::readme_manager::ReadmeProgress>,
+    /// Cached README for the main loop to open in md-tui: (file, slug)
+    pub pending_readme_launch: Option<(std::path::PathBuf, String)>,
+    /// md-tui session opened from the viewer; closing it returns to the App Store
+    pub readme_return: Option<u64>,
 }
 
 impl AppStoreState {
@@ -185,7 +201,7 @@ impl AppStoreState {
         Self {
             focus: AppStoreFocus::LeftPane,
             left_cursor: 0,
-            left_scroll: 0,
+            left_scroll: std::cell::Cell::new(0),
             right_scroll: 0,
             sort_mode: SortMode::AtoZ,
             group_by_category: true,
@@ -195,6 +211,7 @@ impl AppStoreState {
             sort_dropdown_cursor: 0,
             filter_show_installed: true,
             filter_show_uninstalled: true,
+            filter_favourites_only: false,
             filter_categories: HashSet::new(),
             search_query: String::new(),
             search_active: false,
@@ -231,12 +248,17 @@ impl AppStoreState {
             pre_install_bins: HashSet::new(),
             failed_installs: HashSet::new(),
             browser: super::awesome_ratatui_manager::BrowserState::new(),
+            readme: None,
+            readme_progress: None,
+            pending_readme_launch: None,
+            readme_return: None,
         }
     }
 
     /// Filter-panel cursor index of the first per-category checkbox. Rows 1..4 are
-    /// Sort, Organise by Category, Show Installed, Show Uninstalled.
-    pub const CATEGORY_FILTER_BASE: usize = 5;
+    /// Sort, Organise by Category, Show Installed, Show Uninstalled,
+    /// Favourites Only.
+    pub const CATEGORY_FILTER_BASE: usize = 6;
 
     /// Get the cursor index for the refresh button (always after panel items).
     pub fn refresh_cursor_idx(&self, registered: &HashMap<String, Value>) -> usize {
@@ -315,6 +337,50 @@ impl AppStoreState {
     /// True while a job is running or waiting to run — drives the UI lock.
     pub fn ui_locked(&self) -> bool {
         self.queue.is_active()
+    }
+
+    /// True when keys should go to the open README viewer.
+    pub fn readme_focused(&self) -> bool {
+        use super::awesome_ratatui_manager::BrowserFocus;
+        use super::readme_manager::ReadmeOrigin;
+        let Some(view) = &self.readme else { return false };
+        if self.confirm_dialog.is_some() || self.install_location_dialog {
+            return false;
+        }
+        match view.origin {
+            ReadmeOrigin::Browser => self.browser.active && self.browser.focus == BrowserFocus::Actions,
+            ReadmeOrigin::Details => {
+                !self.browser.active && self.focus == AppStoreFocus::RightPane && !self.details_minimised()
+            }
+        }
+    }
+
+    /// Per-tick upkeep: pick up finished fetches and close a viewer whose app is no
+    /// longer the one selected.
+    pub fn pump_readme(&mut self) {
+        use super::awesome_ratatui_manager::BrowserFocus;
+        use super::readme_manager::ReadmeOrigin;
+        match self.readme.as_mut() {
+            Some(view) => {
+                view.poll();
+            }
+            None => return,
+        }
+        let Some(view) = &self.readme else { return };
+        let keep = match view.origin {
+            ReadmeOrigin::Details => {
+                !self.browser.active && self.selected_app_key().is_some_and(|k| *k == view.key)
+            }
+            ReadmeOrigin::Browser => {
+                self.browser.active
+                    && self.browser.focus == BrowserFocus::Actions
+                    && self.browser.selected_app().is_some_and(|a| a.repo_url == view.key)
+            }
+        };
+        if !keep {
+            crate::utilities::logging::info(&format!("README: closed viewer for {}", view.label));
+            self.readme = None;
+        }
     }
 
     /// The terminal and queue panes appear together, and only when there is
@@ -486,6 +552,11 @@ impl AppStoreState {
 
     /// Build filtered and sorted list from registered apps.
     pub fn recompute_app_list(&mut self, registered: &HashMap<String, Value>) {
+        let favourites = if self.filter_favourites_only || self.sort_mode == SortMode::Favourites {
+            super::actions::favourites()
+        } else {
+            HashSet::new()
+        };
         let mut keys: Vec<String> = registered
             .keys()
             .filter(|key| {
@@ -514,6 +585,10 @@ impl AppStoreState {
                     return false;
                 }
                 if !is_installed && !self.filter_show_uninstalled {
+                    return false;
+                }
+
+                if self.filter_favourites_only && !favourites.contains(key.as_str()) {
                     return false;
                 }
 
@@ -559,6 +634,10 @@ impl AppStoreState {
                     let tb = install_times.get(b.as_str()).copied().unwrap_or(0);
                     tb.cmp(&ta).then_with(by_name)
                 }
+                SortMode::Favourites => favourites
+                    .contains(b.as_str())
+                    .cmp(&favourites.contains(a.as_str()))
+                    .then_with(by_name),
             }
         });
 
@@ -639,6 +718,42 @@ impl AppStoreState {
         }
     }
 
+    /// Shift+Up/Down in the app list: hop between category headers when grouped,
+    /// otherwise jump to the first/last row.
+    pub fn jump_left_cursor(&mut self, forward: bool) {
+        let len = self.left_visible_rows.len();
+        if len == 0 {
+            return;
+        }
+        let cursor = self.left_cursor.min(len - 1);
+        let target = if self.group_by_category {
+            let is_header = |r: &LeftRowKind| matches!(r, LeftRowKind::CategoryHeader(_));
+            if forward {
+                self.left_visible_rows
+                    .iter()
+                    .enumerate()
+                    .skip(cursor + 1)
+                    .find(|(_, r)| is_header(r))
+                    .map(|(i, _)| i)
+            } else {
+                self.left_visible_rows[..cursor]
+                    .iter()
+                    .rposition(is_header)
+            }
+        } else if forward {
+            Some(len - 1)
+        } else {
+            Some(0)
+        };
+
+        if let Some(idx) = target {
+            if idx != self.left_cursor {
+                self.left_cursor = idx;
+                self.reset_right_pane();
+            }
+        }
+    }
+
     /// Get the app key at the current left cursor position.
     pub fn selected_app_key(&self) -> Option<&String> {
         match self.left_visible_rows.get(self.left_cursor) {
@@ -658,5 +773,56 @@ impl AppStoreState {
             .collect();
         cats.sort();
         cats
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn app(k: &str) -> LeftRowKind {
+        LeftRowKind::App(k.to_string())
+    }
+    fn header(c: &str) -> LeftRowKind {
+        LeftRowKind::CategoryHeader(c.to_string())
+    }
+
+    #[test]
+    fn shift_jump_moves_between_category_headers_when_grouped() {
+        let mut s = AppStoreState::new();
+        s.group_by_category = true;
+        s.left_visible_rows = vec![
+            header("A"), app("a1"), app("a2"),
+            LeftRowKind::Spacer, header("B"), app("b1"),
+            LeftRowKind::Spacer, header("C"), app("c1"),
+        ];
+        s.left_cursor = 1;
+
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 4);
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 7);
+        // No later category: stay put
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 7);
+
+        s.left_cursor = 5;
+        s.jump_left_cursor(false);
+        assert_eq!(s.left_cursor, 4);
+        s.jump_left_cursor(false);
+        assert_eq!(s.left_cursor, 0);
+    }
+
+    #[test]
+    fn shift_jump_goes_to_ends_when_ungrouped() {
+        let mut s = AppStoreState::new();
+        s.group_by_category = false;
+        s.left_visible_rows = vec![app("a"), app("b"), app("c"), app("d")];
+        s.left_cursor = 1;
+
+        s.jump_left_cursor(true);
+        assert_eq!(s.left_cursor, 3);
+        s.jump_left_cursor(false);
+        assert_eq!(s.left_cursor, 0);
     }
 }

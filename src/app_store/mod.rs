@@ -3,4 +3,7 @@ pub mod awesome_ratatui_manager;
 pub mod awesome_ratatui_page;
 pub mod page;
 pub mod queue;
+pub mod readme_manager;
+pub mod readme_markdown;
+pub mod readme_page;
 pub mod state;

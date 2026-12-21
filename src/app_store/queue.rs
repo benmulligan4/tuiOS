@@ -15,6 +15,8 @@ pub const MAX_LOG_LINES: usize = 2000;
 pub enum QueueTarget {
     Path,
     Downloads,
+    /// The README cache in downloads/readmes
+    Readmes,
 }
 
 impl QueueTarget {
@@ -22,14 +24,20 @@ impl QueueTarget {
         match self {
             QueueTarget::Path => "PATH",
             QueueTarget::Downloads => "Downloads",
+            QueueTarget::Readmes => "READMEs",
         }
     }
 }
+
+/// Queue key of the "Download READMEs" job — there is never more than one.
+pub const READMES_QUEUE_KEY: &str = "__readmes__";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QueueOp {
     Install(InstallLocation),
     Uninstall { path: bool, downloads: bool },
+    /// Fetch every missing or stale README into downloads/readmes
+    DownloadReadmes,
 }
 
 impl QueueOp {
@@ -38,7 +46,11 @@ impl QueueOp {
     }
 
     pub fn verb(&self) -> &'static str {
-        if self.is_install() { "Install" } else { "Uninstall" }
+        match self {
+            QueueOp::Install(_) => "Install",
+            QueueOp::Uninstall { .. } => "Uninstall",
+            QueueOp::DownloadReadmes => "Download",
+        }
     }
 
     pub fn targets(&self) -> Vec<QueueTarget> {
@@ -51,6 +63,7 @@ impl QueueOp {
                 if *downloads { v.push(QueueTarget::Downloads); }
                 v
             }
+            QueueOp::DownloadReadmes => vec![QueueTarget::Readmes],
         }
     }
 
@@ -66,20 +79,24 @@ impl QueueOp {
                 .map(|t| t.label())
                 .collect::<Vec<_>>()
                 .join(" + "),
+            QueueOp::DownloadReadmes => "downloads/readmes".to_string(),
         }
     }
 
     /// Arrow shown between the app name and the destination.
     pub fn arrow(&self) -> &'static str {
-        if self.is_install() { "→" } else { "←" }
+        match self {
+            QueueOp::Uninstall { .. } => "←",
+            _ => "→",
+        }
     }
 
     /// "Installing to PATH" / "Uninstalling from Downloads"
     pub fn destination_phrase(&self) -> String {
-        if self.is_install() {
-            format!("Installing to {}", self.target_label())
-        } else {
-            format!("Uninstalling from {}", self.target_label())
+        match self {
+            QueueOp::Install(_) => format!("Installing to {}", self.target_label()),
+            QueueOp::Uninstall { .. } => format!("Uninstalling from {}", self.target_label()),
+            QueueOp::DownloadReadmes => format!("Downloading to {}", self.target_label()),
         }
     }
 }
@@ -253,6 +270,13 @@ impl InstallQueue {
             }
             let clash = item.op.targets().into_iter().find(|t| wanted.contains(t))?;
             let running = item.status == QueueStatus::Running;
+            if op == QueueOp::DownloadReadmes || item.op == QueueOp::DownloadReadmes {
+                return Some(if running {
+                    "READMEs are already being downloaded".to_string()
+                } else {
+                    "READMEs are already queued to download".to_string()
+                });
+            }
             return Some(match (item.op.is_install(), running) {
                 (true, true) => format!("{} is currently being installed to {}", label, clash.label()),
                 (true, false) => format!("{} is already queued to install to {}", label, clash.label()),
