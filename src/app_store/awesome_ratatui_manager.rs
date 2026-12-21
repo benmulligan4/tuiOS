@@ -535,7 +535,7 @@ pub fn to_registered_value(app: &AwesomeApp) -> Value {
         "install_methods": ["global", "git", "local"],
         "default_window_mode": "embedded",
         "supports_embedded": true,
-        "approved": false
+        "tuiOS_approved": false
     })
 }
 

@@ -344,7 +344,17 @@ fn render_left_pane(
             item_style(5),
         )));
 
-        // Category filters (cursor 6..6+N-1)
+        // Clear all filters (cursor 6)
+        let clear_style = if panel_focused && state.filter_panel_cursor == 6 {
+            Style::default().fg(Color::Black).bg(Color::Cyan)
+        } else if state.filters_active() {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+        lines.push(Line::from(Span::styled("   ✖  Clear All Filters", clear_style)));
+
+        // Category filters (cursor 7..7+N-1)
         if !categories.is_empty() {
             lines.push(Line::from(Span::styled("   Categories:", label_style)));
         }
@@ -550,7 +560,7 @@ fn render_right_pane(
     let title_style = Style::default().fg(Color::White).add_modifier(Modifier::BOLD);
     let accent_style = Style::default().fg(Color::Cyan);
 
-    let is_approved = meta.get("approved").and_then(|v| v.as_bool()).unwrap_or(true);
+    let is_approved = meta.get("tuiOS_approved").and_then(|v| v.as_bool()).unwrap_or(true);
     let is_builtin = super::actions::is_builtin(meta);
 
     let can_favourite = super::actions::can_favourite(meta);
@@ -1430,7 +1440,7 @@ pub fn action_count(status: &InstallStatus, meta: Option<&Value>) -> usize {
     let supports_local = meta.map(super::actions::supports_downloads_install).unwrap_or(false);
     let supports_global = meta.map(super::actions::supports_path_install).unwrap_or(true);
     let is_approved = meta
-        .and_then(|m| m.get("approved"))
+        .and_then(|m| m.get("tuiOS_approved"))
         .and_then(|v| v.as_bool())
         .unwrap_or(true);
 

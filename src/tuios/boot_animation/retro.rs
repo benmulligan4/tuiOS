@@ -4,12 +4,11 @@ use std::io;
 use std::time::{Duration, Instant};
 
 use ratatui::{
-    backend::Backend,
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
-    Frame, Terminal,
+    DefaultTerminal, Frame,
 };
 
 use super::{bar_spans, center, eased, skip_requested, HOLD_MS, STAGES};
@@ -78,8 +77,8 @@ const SMALL_W: usize = 3 + LETTER_GAP + 3 + LETTER_GAP + 1;
 const MARK_COLS: usize = BADGE_W + BADGE_GAP + BIG_COLS * 2 + LETTER_GAP;
 
 /// Play the intro animation. Returns early if the user presses a key.
-pub fn play<B: Backend>(
-    terminal: &mut Terminal<B>,
+pub fn play(
+    terminal: &mut DefaultTerminal,
     accent: Color,
     duration_ms: u64,
 ) -> io::Result<()> {

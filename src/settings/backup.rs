@@ -376,8 +376,8 @@ pub fn plan(info: &BackupInfo) -> Result<ImportPlan, String> {
                 None
             } else {
                 theirs.map(|mut e| {
-                    if e.get("approved").is_none() {
-                        e["approved"] = Value::Bool(false);
+                    if e.get("tuiOS_approved").is_none() {
+                        e["tuiOS_approved"] = Value::Bool(false);
                     }
                     e
                 })

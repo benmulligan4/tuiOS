@@ -10,11 +10,10 @@ use std::time::{Duration, Instant};
 
 use crossterm::event::{self, Event, KeyEventKind};
 use ratatui::{
-    backend::Backend,
     layout::Rect,
     style::{Color, Style},
     text::Span,
-    Frame, Terminal,
+    DefaultTerminal, Frame,
 };
 
 /// Partial-block characters for sub-cell progress bar resolution.
@@ -70,8 +69,8 @@ pub fn duration_ms(name: &str) -> u64 {
 
 /// Play the intro animation in the configured style. Returns early if the user
 /// presses a key.
-pub fn play<B: Backend>(
-    terminal: &mut Terminal<B>,
+pub fn play(
+    terminal: &mut DefaultTerminal,
     accent: Color,
     options: Options<'_>,
 ) -> io::Result<()> {

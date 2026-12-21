@@ -14,9 +14,10 @@ use crossterm::event::{Event, KeyCode, KeyEvent, KeyEventKind, KeyEventState, Ke
 use ratatui::{
     layout::Rect,
     style::Style,
+    widgets::FrameExt,
     Frame,
 };
-use ratatui_explorer::{FileExplorer, Theme};
+use ratatui_explorer::{FileExplorer, FileExplorerBuilder, Theme};
 
 /// Action returned by the file explorer to the tuiOS shell.
 pub enum FileExplorerAction {
@@ -34,7 +35,12 @@ impl FileExplorerApp {
 
     pub fn start(&mut self) {
         let theme = Theme::default().add_default_title();
-        self.explorer = FileExplorer::with_theme(theme).ok();
+        // ratatui-explorer 0.3 hides dotfiles by default; keep showing them as before.
+        self.explorer = FileExplorerBuilder::default()
+            .theme(theme)
+            .show_hidden(true)
+            .build()
+            .ok();
     }
 
     pub fn stop(&mut self) {
@@ -77,7 +83,31 @@ impl FileExplorerApp {
     /// Render the file explorer in the given area.
     pub fn render(&mut self, frame: &mut Frame, area: Rect, _border_style: Style) {
         if let Some(ref explorer) = self.explorer {
-            frame.render_widget(&explorer.widget(), area);
+            frame.render_widget_ref(explorer.widget(), area);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn start_shows_hidden_files() {
+        let dir = std::env::temp_dir().join(format!("tuios-file-explorer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(".hidden"), "").unwrap();
+        std::fs::write(dir.join("visible"), "").unwrap();
+
+        let mut app = FileExplorerApp::new();
+        app.start();
+        let explorer = app.explorer.as_mut().expect("explorer should start");
+        explorer.set_cwd(&dir).unwrap();
+        let names: Vec<&str> = explorer.files().iter().map(|f| f.name.as_str()).collect();
+
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(names.contains(&".hidden"), "dotfiles should be listed: {names:?}");
+        assert!(names.contains(&"visible"));
     }
 }

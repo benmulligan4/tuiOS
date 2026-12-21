@@ -5,12 +5,11 @@ use std::time::{Duration, Instant};
 
 use image::{imageops, imageops::FilterType, DynamicImage, ImageFormat, Rgb, RgbImage};
 use ratatui::{
-    backend::Backend,
     layout::Rect,
     style::{Color, Modifier, Style},
     text::{Line, Span},
     widgets::Paragraph,
-    Frame, Terminal,
+    DefaultTerminal, Frame,
 };
 use ratatui_splash_screen::{SplashConfig, SplashScreen};
 
@@ -380,8 +379,8 @@ pub(super) fn build_splash(width: u16, height: u16, look: Look) -> Option<Splash
 }
 
 /// Play the intro animation. Returns early if the user presses a key.
-pub fn play<B: Backend>(
-    terminal: &mut Terminal<B>,
+pub fn play(
+    terminal: &mut DefaultTerminal,
     accent: Color,
     look: Look,
     duration_ms: u64,

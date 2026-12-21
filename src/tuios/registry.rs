@@ -90,7 +90,7 @@ pub fn builtin_store_entries() -> HashMap<String, Value> {
                     "description": description,
                     "module": module,
                     "builtin": true,
-                    "approved": true,
+                    "tuiOS_approved": true,
                 }),
             );
         }
