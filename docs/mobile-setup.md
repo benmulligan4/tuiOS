@@ -21,6 +21,35 @@ like on a desktop.
 - A Bluetooth or USB keyboard is strongly recommended. tuiOS is keyboard-driven and has
   no touch/tap support yet.
 
+### Quick setup (one command)
+
+Install Termux (step 1 below), open it, and run:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/benmulligan4/TUIX/main/x/android-setup.sh | bash
+```
+
+This does steps 2–5 for you. It installs the build tools, clones tuiOS into
+`~/tuios`, builds it, and adds a `tuios` command. It also adds a keyboard row with the
+keys tuiOS needs, unless you already have your own `extra-keys` row. When it finishes,
+type `tuios` to start.
+
+Re-run the same command at any time to update and rebuild. Useful options (pass them
+after `bash -s --`, for example `... | bash -s -- --jobs 2`):
+
+| Option | What it does |
+| --- | --- |
+| `--with-api` | Also installs `termux-api`, for Wi-Fi details. Needs the Termux:API app. |
+| `--jobs N` | Limits parallel compile jobs. The script retries with 2 automatically if the build runs out of memory. |
+| `--dir PATH` | Installs somewhere other than `~/tuios`. |
+| `--branch NAME` | Builds a specific branch. |
+| `--skip-upgrade` | Skips `pkg upgrade`, which makes re-runs faster. |
+
+If you've already cloned the repo, run `bash x/android-setup.sh` from inside it instead.
+
+The manual steps below explain what the script does, in case you'd rather run them
+yourself.
+
 ### 1. Install Termux
 
 Install **Termux** from [F-Droid](https://f-droid.org/packages/com.termux/) or from the
@@ -140,6 +169,8 @@ What to expect:
   - Exclude Termux from battery optimisation.
 
 ### Updating
+
+Re-run the setup script (see [Quick setup](#quick-setup-one-command)), or update by hand:
 
 ```sh
 cd ~/tuios && git pull && cargo build --release
