@@ -5,8 +5,11 @@ edition = "2021"
 description = "tuiOS — Terminal UI Experience (Rust/ratatui port)"
 
 [dependencies]
-ratatui = "0.29"
-crossterm = "0.28"
+# unstable-widget-ref: the File Explorer renders ratatui-explorer's widget via Frame::render_widget_ref
+ratatui = { version = "0.30", features = ["unstable-widget-ref"] }
+# Must match the crossterm version ratatui's backend uses (0.29 for ratatui 0.30), otherwise
+# events/colours from the two crossterm copies are different types.
+crossterm = "0.29"
 serde = { version = "1", features = ["derive"] }
 # preserve_order keeps JSON keys in file order instead of re-sorting them on every write
 serde_json = { version = "1", features = ["preserve_order"] }
@@ -15,7 +18,7 @@ sysinfo = "0.32"
 lazy_static = "1.4"
 portable-pty = "0.8"
 vt100 = "0.15"
-ratatui-explorer = { version = "0.2.1", features = ["crossterm"] }
+ratatui-explorer = { version = "0.3", features = ["crossterm"] }
 ureq = "2"
 ratatui-splash-screen = { version = "0.1.5", default-features = false, features = ["png"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
