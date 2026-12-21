@@ -21,7 +21,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "absorb",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "alphai-tui": {
     "label": "alphai-tui",
@@ -45,7 +46,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "alphai-tui",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "basilk": {
     "label": "basilk",
@@ -69,31 +71,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "basilk",
-    "failed_install_methods": []
-  },
-  "bluetui": {
-    "label": "bluetui",
-    "description": "A TUI for managing Bluetooth devices.",
-    "category": "Hardware and Embedded",
-    "author": "pythops",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/pythops/bluetui",
-    "crate_name": "bluetui",
-    "cmd": [
-      "bluetui"
-    ],
-    "pre_installed": false,
-    "install_methods": [],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "tuiOS_approved": false,
-    "failed_install_methods": [
-      "global",
-      "git",
-      "local"
-    ],
-    "bin_name": "bluetui"
+    "failed_install_methods": [],
+    "checked": true
   },
   "bottom": {
     "label": "bottom",
@@ -118,7 +97,8 @@
     "bin_name": "btm",
     "failed_install_methods": [
       "git"
-    ]
+    ],
+    "checked": true
   },
   "brew-explorer": {
     "label": "brew-explorer",
@@ -143,7 +123,8 @@
     "failed_install_methods": [
       "global"
     ],
-    "bin_name": "brew-explorer"
+    "bin_name": "brew-explorer",
+    "checked": true
   },
   "budget-tracker-tui": {
     "label": "budget-tracker-tui",
@@ -167,7 +148,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "budget-tracker",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "caligula": {
     "label": "caligula",
@@ -190,7 +172,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "tuiOS_approved": false,
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "chess-tui": {
     "tuiOS_approved": true,
@@ -214,30 +197,8 @@
       "global",
       "git",
       "local"
-    ]
-  },
-  "columbus": {
-    "label": "columbus",
-    "description": "A GUI-like TUI file explorer.",
-    "category": "Files, Data, and Documents",
-    "author": "sivaprakashkrp",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/sivaprakashkrp/columbus",
-    "crate_name": "columbus",
-    "cmd": [
-      "columbus"
     ],
-    "pre_installed": false,
-    "install_methods": [],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "tuiOS_approved": false,
-    "failed_install_methods": [
-      "global",
-      "git",
-      "local"
-    ]
+    "checked": true
   },
   "connect-four": {
     "label": "Connect-four",
@@ -261,7 +222,8 @@
     "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
-    ]
+    ],
+    "checked": true
   },
   "csvlens": {
     "label": "csvlens",
@@ -285,7 +247,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "csvlens",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "dua-cli": {
     "label": "dua-cli",
@@ -308,7 +271,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "tuiOS_approved": false,
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "edamame": {
     "label": "edamame",
@@ -331,7 +295,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "tuiOS_approved": false,
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "exabind": {
     "label": "exabind",
@@ -355,7 +320,8 @@
     "failed_install_methods": [
       "global",
       "git"
-    ]
+    ],
+    "checked": true
   },
   "fileview": {
     "label": "FileView",
@@ -380,7 +346,8 @@
     "bin_name": "fv",
     "failed_install_methods": [
       "git"
-    ]
+    ],
+    "checked": true
   },
   "gitui": {
     "label": "gitui",
@@ -404,7 +371,8 @@
     "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
-    ]
+    ],
+    "checked": true
   },
   "impala": {
     "label": "impala",
@@ -427,7 +395,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "tuiOS_approved": false,
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "inertia": {
     "label": "Inertia",
@@ -452,7 +421,8 @@
     "failed_install_methods": [
       "global"
     ],
-    "bin_name": "inertia"
+    "bin_name": "inertia",
+    "checked": true
   },
   "logss": {
     "label": "logss",
@@ -476,7 +446,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "logss",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "md-tui": {
     "label": "md-tui",
@@ -500,7 +471,8 @@
     "supports_embedded": true,
     "tuiOS_approved": true,
     "bin_name": "mdt",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "mirador": {
     "label": "mirador",
@@ -524,7 +496,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "mirador",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "myx": {
     "label": "myx",
@@ -549,7 +522,8 @@
     "failed_install_methods": [
       "global",
       "git"
-    ]
+    ],
+    "checked": true
   },
   "netscanner": {
     "label": "netscanner",
@@ -565,16 +539,16 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "global"
+      "global",
+      "git",
+      "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "netscanner",
-    "failed_install_methods": [
-      "git",
-      "local"
-    ]
+    "failed_install_methods": [],
+    "checked": true
   },
   "planner123": {
     "label": "Planner123",
@@ -598,7 +572,8 @@
     "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
-    ]
+    ],
+    "checked": true
   },
   "quick-note": {
     "label": "quick-note",
@@ -622,7 +597,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "quick-note",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "sigye": {
     "tuiOS_approved": true,
@@ -646,7 +622,8 @@
     "repository": "https://github.com/am2rican5/sigye",
     "supports_embedded": true,
     "version": "0.6.0",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "splashboard": {
     "label": "splashboard",
@@ -671,31 +648,8 @@
     "failed_install_methods": [
       "global",
       "git"
-    ]
-  },
-  "spotatui": {
-    "label": "spotatui",
-    "description": "Spotify client with native streaming, synced lyrics, and audio visualization. A direct fork of spotify-tui with continued development and new features.",
-    "category": "Music and Media",
-    "author": "LargeModGames",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/LargeModGames/spotatui",
-    "crate_name": "spotatui",
-    "cmd": [
-      "spotatui"
     ],
-    "pre_installed": false,
-    "install_methods": [],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "tuiOS_approved": false,
-    "bin_name": "spotatui",
-    "failed_install_methods": [
-      "global",
-      "git",
-      "local"
-    ]
+    "checked": true
   },
   "spotify-player": {
     "label": "spotify-player",
@@ -711,13 +665,16 @@
     ],
     "pre_installed": false,
     "install_methods": [
-      "global",
       "git",
       "local"
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "approved": false
+    "approved": false,
+    "failed_install_methods": [
+      "global"
+    ],
+    "checked": true
   },
   "sxtetris": {
     "tuiOS_approved": false,
@@ -741,7 +698,8 @@
     "repository": "https://github.com/shixinhuang99/sxtetris",
     "supports_embedded": false,
     "version": "unknown",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "tetris-tui": {
     "tuiOS_approved": false,
@@ -765,7 +723,8 @@
     "repository": "https://github.com/Axyl1410/tetris-tui",
     "supports_embedded": true,
     "version": "unknown",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "tickrs": {
     "label": "tickrs",
@@ -789,7 +748,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "tickrs",
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "tui-journal": {
     "label": "tui-journal",
@@ -813,32 +773,8 @@
     "supports_embedded": true,
     "tuiOS_approved": false,
     "bin_name": "tjournal",
-    "failed_install_methods": []
-  },
-  "tuitar": {
-    "label": "Tuitar",
-    "description": "A portable guitar training tool.",
-    "category": "Music and Media",
-    "author": "orhun",
-    "version": "unknown",
-    "license": "unknown",
-    "repository": "https://github.com/orhun/tuitar",
-    "crate_name": "tuitar",
-    "cmd": [
-      "tuitar"
-    ],
-    "pre_installed": false,
-    "install_methods": [
-      "global"
-    ],
-    "default_window_mode": "embedded",
-    "supports_embedded": true,
-    "tuiOS_approved": false,
-    "bin_name": "tuitar",
-    "failed_install_methods": [
-      "git",
-      "local"
-    ]
+    "failed_install_methods": [],
+    "checked": true
   },
   "tuxedo": {
     "label": "tuxedo",
@@ -862,7 +798,8 @@
     "tuiOS_approved": false,
     "failed_install_methods": [
       "global"
-    ]
+    ],
+    "checked": true
   },
   "wordl-rs": {
     "tuiOS_approved": false,
@@ -887,7 +824,8 @@
     "version": "unknown",
     "failed_install_methods": [
       "global"
-    ]
+    ],
+    "checked": true
   },
   "work-tuimer": {
     "label": "work-tuimer",
@@ -910,7 +848,8 @@
     "default_window_mode": "embedded",
     "supports_embedded": true,
     "tuiOS_approved": false,
-    "failed_install_methods": []
+    "failed_install_methods": [],
+    "checked": true
   },
   "xplr": {
     "label": "xplr",
@@ -932,6 +871,8 @@
     ],
     "default_window_mode": "embedded",
     "supports_embedded": true,
-    "tuiOS_approved": false
+    "tuiOS_approved": false,
+    "failed_install_methods": [],
+    "checked": true
   }
 }

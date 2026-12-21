@@ -14,7 +14,11 @@ REM Methods that succeed are written back to "install_methods" in
 REM config\registered-apps.json, methods that fail to "failed_install_methods".
 REM An app where no method works is flagged in logs\test-registered-apps.log.
 REM
-REM Usage: x\test-registered-apps.bat [--app <key>] [--keep]
+REM Every tested app is marked "checked": true in config\registered-apps.json and
+REM is skipped on later runs. Use --all (or x\test-all-registered-apps.bat) to
+REM test every app again. --app <key> always tests that app.
+REM
+REM Usage: x\test-registered-apps.bat [--app <key>] [--all] [--keep]
 
 setlocal enabledelayedexpansion
 
@@ -29,6 +33,7 @@ set "SANDBOX=%TEMP%\tuios-install-sandbox-%RANDOM%"
 
 set "ONLY_APP="
 set "KEEP_SANDBOX=0"
+set "FORCE_ALL=0"
 
 :parse_args
 if "%~1"=="" goto args_done
@@ -39,6 +44,11 @@ if /i "%~1"=="--app" (
     )
     set "ONLY_APP=%~2"
     shift
+    shift
+    goto parse_args
+)
+if /i "%~1"=="--all" (
+    set "FORCE_ALL=1"
     shift
     goto parse_args
 )
@@ -91,7 +101,7 @@ call :log SCRIPT "test-registered-apps.bat started, sandbox %SANDBOX%"
 set "TOTAL=0"
 set "FLAGGED=0"
 
-%PY% -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); only=sys.argv[2]; print('\n'.join('#'.join([k,(m.get('crate_name') or k),(m.get('repository') or ''),(m.get('category') or 'Other')]) for k,m in d.items() if not only or k==only))" "%REGISTERED_JSON%" "%ONLY_APP%" > "%APP_LIST%"
+%PY% -c "import json,sys; d=json.load(open(sys.argv[1],encoding='utf-8')); only=sys.argv[2]; force=sys.argv[3]=='1'; print('\n'.join('#'.join([k,(m.get('crate_name') or k),(m.get('repository') or ''),(m.get('category') or 'Other')]) for k,m in d.items() if (k==only if only else (force or not m.get('checked')))))" "%REGISTERED_JSON%" "%ONLY_APP%" "%FORCE_ALL%" > "%APP_LIST%"
 if errorlevel 1 (
     echo Failed to read %REGISTERED_JSON%
     exit /b 1
@@ -103,13 +113,18 @@ for /f "usebackq tokens=1-4 delims=#" %%A in ("%APP_LIST%") do (
 del /q "%APP_LIST%" >nul 2>&1
 
 if "%TOTAL%"=="0" (
-    echo No apps to test in %REGISTERED_JSON%
+    if defined ONLY_APP (
+        echo No app '%ONLY_APP%' in %REGISTERED_JSON%
+    ) else (
+        echo All registered apps are already checked. Use --all to test them again.
+    )
     if exist "%RESULTS%" del /q "%RESULTS%"
     rmdir /s /q "%SANDBOX%" >nul 2>&1
-    exit /b 1
+    if defined ONLY_APP exit /b 1
+    exit /b 0
 )
 
-%PY% -c "import json,sys; p=sys.argv[1]; d=json.load(open(p,encoding='utf-8')); f=lambda s: [] if s=='-' else [x for x in s.split(',') if x]; rows=[l.strip().split('#') for l in open(sys.argv[2],encoding='utf-8') if l.strip()]; [d[r[0]].update({'install_methods':f(r[1]),'failed_install_methods':f(r[2])}) for r in rows if r[0] in d]; open(p,'w',encoding='utf-8').write(json.dumps(d,indent=2,ensure_ascii=False)+'\n')" "%REGISTERED_JSON%" "%RESULTS%"
+%PY% -c "import json,sys; p=sys.argv[1]; d=json.load(open(p,encoding='utf-8')); f=lambda s: [] if s=='-' else [x for x in s.split(',') if x]; rows=[l.strip().split('#') for l in open(sys.argv[2],encoding='utf-8') if l.strip()]; [d[r[0]].update({'install_methods':f(r[1]),'failed_install_methods':f(r[2]),'checked':True}) for r in rows if r[0] in d]; open(p,'w',encoding='utf-8').write(json.dumps(d,indent=2,ensure_ascii=False)+'\n')" "%REGISTERED_JSON%" "%RESULTS%"
 
 echo === Summary ===
 for /f "usebackq tokens=1-3 delims=#" %%A in ("%RESULTS%") do echo   %%A: works=%%B failed=%%C
@@ -130,8 +145,9 @@ exit /b 0
 REM --------------------------------------------------------------------------
 
 :usage
-echo Usage: test-registered-apps.bat [--app ^<key^>] [--keep]
+echo Usage: test-registered-apps.bat [--app ^<key^>] [--all] [--keep]
 echo   --app ^<key^>  Only test the given registered-apps.json key
+echo   --all        Also test apps already marked as checked
 echo   --keep       Keep the sandbox directory instead of deleting it
 exit /b 1
 

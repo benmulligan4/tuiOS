@@ -444,6 +444,7 @@ fn render_left_pane(
                 let builtin = super::actions::is_builtin(meta);
                 let enabled = !builtin || super::actions::get_builtin_enabled(key);
 
+                let all_failed = super::actions::all_install_methods_failed(meta);
                 let queued = state.queue.has_active_for(key);
                 let prefix = if is_selected && in_app_list { " » " } else { "   " };
                 // ⏳ is double-width, so it replaces the glyph and its trailing space
@@ -452,6 +453,8 @@ fn render_left_pane(
                 } else {
                     let indicator = if builtin {
                         "◆"
+                    } else if all_failed {
+                        "✗"
                     } else {
                         match state.install_statuses.get(key.as_str()) {
                             Some(InstallStatus::NotInstalled) | None => " ",
@@ -467,7 +470,13 @@ fn render_left_pane(
                 );
                 let is_failed = state.failed_installs.contains(key);
 
-                let style = if is_selected && in_app_list {
+                let style = if all_failed && !queued {
+                    if is_selected && in_app_list {
+                        Style::default().fg(Color::Black).bg(Color::Red)
+                    } else {
+                        Style::default().fg(Color::Red)
+                    }
+                } else if is_selected && in_app_list {
                     Style::default().fg(Color::Black).bg(Color::Cyan)
                 } else if builtin {
                     if enabled {
@@ -569,11 +578,26 @@ fn render_right_pane(
     let mut lines: Vec<Line> = Vec::new();
 
     // Title
-    let mut title = vec![Span::styled(label, title_style)];
+    let all_failed = super::actions::all_install_methods_failed(meta);
+    let mut title = vec![Span::styled(
+        label,
+        if all_failed { title_style.fg(Color::Red) } else { title_style },
+    )];
     if is_favourite {
         title.push(Span::styled("  ★ Favourite", Style::default().fg(Color::Yellow)));
     }
     lines.push(Line::from(title));
+    if all_failed {
+        let failed = super::actions::failed_install_methods(meta)
+            .iter()
+            .map(|m| super::actions::method_key(m))
+            .collect::<Vec<_>>()
+            .join(", ");
+        lines.push(Line::from(Span::styled(
+            format!("  ✗ Every install method failed ({}) — can't be installed", failed),
+            Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+        )));
+    }
 
     // Approved badge or experimental warning
     if is_builtin {
@@ -643,6 +667,7 @@ fn render_right_pane(
         }
     } else {
         match &install_status {
+            InstallStatus::NotInstalled if all_failed => ("Install failed".to_string(), Color::Red),
             InstallStatus::NotInstalled => ("Not installed".to_string(), Color::DarkGray),
             InstallStatus::Global(path) => (format!("Installed to {}: {}", path_label, path), Color::Green),
             InstallStatus::Local(path) => (format!("Installed to Downloads: {}", path), Color::Green),
@@ -1516,6 +1541,32 @@ mod tests {
             .unwrap();
         let buf = terminal.backend().buffer().clone();
         buf.content().iter().map(|c| c.symbol()).collect()
+    }
+
+    #[test]
+    fn fully_failed_app_is_red_in_list() {
+        let mut registered = HashMap::new();
+        registered.insert("bad".to_string(), serde_json::json!({
+            "label": "Bad App", "install_methods": [],
+            "failed_install_methods": ["global", "git", "local"]
+        }));
+        registered.insert("ok".to_string(), serde_json::json!({ "label": "Ok App" }));
+        let mut state = AppStoreState::new();
+        state.left_visible_rows.push(LeftRowKind::App("bad".into()));
+        state.left_visible_rows.push(LeftRowKind::App("ok".into()));
+        state.left_cursor = 1;
+
+        let mut terminal = Terminal::new(TestBackend::new(30, 20)).unwrap();
+        terminal.draw(|f| render_left_pane(f, f.area(), &state, &registered)).unwrap();
+        let buf = terminal.backend().buffer().clone();
+        let fg_of = |needle: &str| {
+            let cells = buf.content();
+            let text: String = cells.iter().map(|c| c.symbol()).collect();
+            let idx = text.find(needle).unwrap();
+            cells[text[..idx].chars().count()].fg
+        };
+        assert_eq!(fg_of("Bad App"), Color::Red);
+        assert_ne!(fg_of("Ok App"), Color::Red);
     }
 
     #[test]
