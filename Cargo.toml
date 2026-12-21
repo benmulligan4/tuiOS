@@ -18,7 +18,7 @@ chrono = "0.4"
 chrono-tz = "0.10"
 sysinfo = "0.32"
 lazy_static = "1.4"
-portable-pty = "0.8"
+portable-pty = "0.9"
 vt100 = "0.15"
 ratatui-explorer = { version = "0.3", features = ["crossterm"] }
 ureq = "2"

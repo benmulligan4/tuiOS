@@ -1187,6 +1187,8 @@ fn execute_action(
             Command::new("cmd").args(["/C", "start", "", url]).spawn().is_ok()
         } else if cfg!(target_os = "macos") {
             Command::new("open").arg(url).spawn().is_ok()
+        } else if cfg!(target_os = "android") {
+            Command::new("termux-open-url").arg(url).spawn().is_ok()
         } else {
             Command::new("xdg-open").arg(url).spawn().is_ok()
         };

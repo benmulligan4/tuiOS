@@ -171,6 +171,7 @@ fn lookup_public_ip() -> Result<String, String> {
         .map_err(|_| "Unexpected reply".to_string())
 }
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos"))]
 fn run(program: &str, args: &[&str]) -> Option<String> {
     let out = Command::new(program).args(args).output().ok()?;
     let mut text = String::from_utf8_lossy(&out.stdout).to_string();
@@ -218,7 +219,56 @@ fn query_wifi() -> Wifi {
     }
 }
 
-#[cfg(any(target_os = "macos", test))]
+/// Termux: `termux-wifi-connectioninfo` (Termux:API add-on). The command blocks forever
+/// when the add-on app is missing, so it gets a deadline instead of `run`.
+#[cfg(target_os = "android")]
+fn query_wifi() -> Wifi {
+    use std::process::Stdio;
+    let Ok(mut child) = Command::new("termux-wifi-connectioninfo")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Wifi::Unavailable("Install the Termux:API add-on".into());
+    };
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(100)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Wifi::Unavailable("Termux:API app not responding".into());
+            }
+        }
+    }
+    let mut text = String::new();
+    if let Some(mut out) = child.stdout.take() {
+        use std::io::Read;
+        let _ = out.read_to_string(&mut text);
+    }
+    parse_termux_wifi(&text)
+}
+
+#[cfg(any(target_os = "android", test))]
+pub fn parse_termux_wifi(text: &str) -> Wifi {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(text) else {
+        return Wifi::Unavailable("Not reported".into());
+    };
+    if v.get("supplicant_state").and_then(|s| s.as_str()) != Some("COMPLETED") {
+        return Wifi::Disconnected;
+    }
+    let rssi = v.get("rssi").and_then(|r| r.as_i64()).map(|r| r as i32);
+    // Android hides the SSID unless Termux:API has the location permission
+    let ssid = match v.get("ssid").and_then(|s| s.as_str()) {
+        Some(s) if !s.is_empty() && s != "<unknown ssid>" => clean_text(s),
+        _ => "(hidden — grant Termux:API location access)".into(),
+    };
+    Wifi::Connected { ssid, signal: rssi.map(rssi_to_pct), rssi }
+}
+
+#[cfg(any(target_os = "macos", target_os = "android", test))]
 fn rssi_to_pct(rssi: i32) -> u8 {
     (2 * (rssi + 100)).clamp(0, 100) as u8
 }
@@ -375,6 +425,19 @@ mod tests {
             parse_system_profiler(text),
             Wifi::Connected { ssid: "HomeNet".into(), signal: Some(90), rssi: Some(-55) }
         );
+    }
+
+    #[test]
+    fn termux_wifi_states() {
+        let text = r#"{"bssid":"aa:bb","rssi":-55,"ssid":"HomeNet","supplicant_state":"COMPLETED"}"#;
+        assert_eq!(
+            parse_termux_wifi(text),
+            Wifi::Connected { ssid: "HomeNet".into(), signal: Some(90), rssi: Some(-55) }
+        );
+        let hidden = r#"{"rssi":-60,"ssid":"<unknown ssid>","supplicant_state":"COMPLETED"}"#;
+        assert!(matches!(parse_termux_wifi(hidden), Wifi::Connected { ssid, .. } if ssid.contains("location")));
+        assert_eq!(parse_termux_wifi(r#"{"supplicant_state":"DISCONNECTED"}"#), Wifi::Disconnected);
+        assert!(matches!(parse_termux_wifi(""), Wifi::Unavailable(_)));
     }
 
     #[test]

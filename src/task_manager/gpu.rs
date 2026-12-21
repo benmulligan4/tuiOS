@@ -4,6 +4,7 @@
 /// vcgencmd + V3D job stats on a Raspberry Pi and `ioreg` on macOS. Whatever a source
 /// cannot report stays `None` (shown as N/A).
 
+#[cfg(any(windows, target_os = "linux", target_os = "macos", test))]
 use std::collections::HashMap;
 #[cfg(target_os = "linux")]
 use std::fs;
@@ -60,6 +61,8 @@ impl GpuProbe {
     }
 
     pub fn sample(&mut self) -> Vec<GpuReading> {
+        // Android and other platforms have no GPU source
+        #[cfg_attr(not(any(windows, target_os = "linux", target_os = "macos")), allow(unused_mut))]
         let mut out = Vec::new();
         #[cfg(any(windows, all(target_os = "linux", target_arch = "x86_64")))]
         if let Some(nvml) = &self.nvml {
