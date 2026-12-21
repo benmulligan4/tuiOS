@@ -255,10 +255,29 @@ impl AppStoreState {
         }
     }
 
-    /// Filter-panel cursor index of the first per-category checkbox. Rows 1..4 are
+    /// Filter-panel cursor index of the first per-category checkbox. Rows 1..6 are
     /// Sort, Organise by Category, Show Installed, Show Uninstalled,
-    /// Favourites Only.
-    pub const CATEGORY_FILTER_BASE: usize = 6;
+    /// Favourites Only, Clear All Filters.
+    pub const CATEGORY_FILTER_BASE: usize = 7;
+
+    pub fn filters_active(&self) -> bool {
+        !self.filter_show_installed
+            || !self.filter_show_uninstalled
+            || self.filter_favourites_only
+            || !self.filter_categories.is_empty()
+            || self.sort_mode != SortMode::AtoZ
+    }
+
+    /// Reset every filter and the sort mode to their defaults.
+    pub fn clear_filters(&mut self) {
+        self.filter_show_installed = true;
+        self.filter_show_uninstalled = true;
+        self.filter_favourites_only = false;
+        self.filter_categories.clear();
+        self.sort_mode = SortMode::AtoZ;
+        self.sort_dropdown_open = false;
+        self.left_cursor = 0;
+    }
 
     /// Get the cursor index for the refresh button (always after panel items).
     pub fn refresh_cursor_idx(&self, registered: &HashMap<String, Value>) -> usize {

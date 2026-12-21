@@ -344,7 +344,17 @@ fn render_left_pane(
             item_style(5),
         )));
 
-        // Category filters (cursor 6..6+N-1)
+        // Clear all filters (cursor 6)
+        let clear_style = if panel_focused && state.filter_panel_cursor == 6 {
+            Style::default().fg(Color::Black).bg(Color::Cyan)
+        } else if state.filters_active() {
+            Style::default().fg(Color::Yellow)
+        } else {
+            Style::default().fg(Color::DarkGray)
+        };
+        lines.push(Line::from(Span::styled("   ✖  Clear All Filters", clear_style)));
+
+        // Category filters (cursor 7..7+N-1)
         if !categories.is_empty() {
             lines.push(Line::from(Span::styled("   Categories:", label_style)));
         }

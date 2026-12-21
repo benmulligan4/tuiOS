@@ -2207,6 +2207,10 @@ fn handle_appstore_key(
                                 ss.filter_favourites_only = !ss.filter_favourites_only;
                                 ss.recompute_app_list(registered_apps);
                             }
+                            6 => {
+                                ss.clear_filters();
+                                ss.recompute_app_list(registered_apps);
+                            }
                             n if n >= crate::app_store::state::AppStoreState::CATEGORY_FILTER_BASE
                                 && n < crate::app_store::state::AppStoreState::CATEGORY_FILTER_BASE
                                     + categories.len() =>
