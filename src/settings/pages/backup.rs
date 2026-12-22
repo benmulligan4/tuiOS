@@ -1,5 +1,6 @@
-/// Backup & Restore settings — export, import (with a preview of what changes) and
-/// Restore Defaults. Import's list of backups is the `SubPage::Backups` sub-page.
+/// Backup & Restore settings — export, import (choosing what to bring in from a preview of
+/// what changes) and Restore Defaults. Import's list of backups is the `SubPage::Backups`
+/// sub-page.
 
 use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
@@ -10,7 +11,7 @@ use ratatui::{
     Frame,
 };
 
-use crate::settings::backup::{self, BackupInfo, BackupKind, ImportPlan};
+use crate::settings::backup::{self, BackupInfo, BackupKind, ImportPlan, Pick};
 use crate::settings::persistence;
 use crate::settings::state::{SettingsState, SubPage};
 use crate::tuios::models::Action;
@@ -27,10 +28,12 @@ pub enum Dialog {
     /// What to do with the selected backup.
     Menu { index: usize, cursor: usize },
     ConfirmDelete { index: usize, cursor: usize },
-    /// Everything the import would change. Buttons: Import, Cancel.
-    Preview { plan: ImportPlan, scroll: usize, cursor: usize },
-    /// "N apps will be added to the install queue". Buttons: queue, settings only, back.
-    ConfirmQueue { plan: ImportPlan, cursor: usize },
+    /// Everything the import would change, to tick or untick. `button` is Import or Cancel
+    /// while one of them is selected; otherwise the cursor is on `row` of the checklist.
+    Preview { plan: ImportPlan, row: usize, button: Option<usize> },
+    /// "N apps will be added to the install queue", with `queue_buttons`. `row` is where
+    /// the preview was.
+    ConfirmQueue { plan: ImportPlan, row: usize, cursor: usize },
 }
 
 #[derive(Debug, Clone)]
@@ -112,7 +115,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) {
     if let Some(row) = ROWS.get(cursor) {
         let hint = match row {
             Row::Export => "Save everything to a new backup file (you can add a label).",
-            Row::Import => "Pick a backup, see exactly what changes, then import it.",
+            Row::Import => "Pick a backup, choose what to import from it, then import it.",
             Row::RestoreDefaults => "Reset every setting to its default (your current settings are backed up first).",
         };
         lines.push(Line::from(""));
@@ -194,10 +197,10 @@ pub fn render_list(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) 
             let inner = popup(frame, area, " Delete Backup ", lines, 60, Color::Red);
             hit_buttons(inner, last, &row);
         }
-        Some(Dialog::Preview { plan, scroll, cursor }) => render_preview(frame, area, plan, *scroll, *cursor),
-        Some(Dialog::ConfirmQueue { plan, cursor }) => {
-            let n = plan.queue_count();
-            let unknown = plan.missing.iter().filter(|m| m.location.is_some() && m.unknown_here()).count();
+        Some(Dialog::Preview { plan, row, button }) => render_preview(frame, area, plan, *row, *button),
+        Some(Dialog::ConfirmQueue { plan, cursor, .. }) => {
+            let n = plan.apps().count();
+            let unknown = plan.apps().filter(|m| m.unknown_here()).count();
             let mut lines = vec![
                 Line::from(Span::styled(
                     format!(
@@ -216,7 +219,8 @@ pub fn render_list(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) 
                 )));
             }
             lines.push(Line::from(""));
-            lines.push(buttons(&[&format!("Import & Queue {}", n), "Settings Only", "Back"], *cursor));
+            let labels = queue_buttons(plan);
+            lines.push(buttons(&labels.iter().map(String::as_str).collect::<Vec<_>>(), *cursor));
             let last = lines.len() - 1;
             let row = lines[last].clone();
             let inner = popup(frame, area, " Reinstall Missing Apps? ", lines, 66, Color::Yellow);
@@ -319,67 +323,107 @@ pub(super) fn render_text_prompt(frame: &mut Frame, area: Rect, words: TextPromp
     }
 }
 
-fn preview_lines(plan: &ImportPlan) -> Vec<Line<'static>> {
-    let white = Style::default().fg(Color::White);
-    let head = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
-    let info = &plan.info;
-    let mut lines = vec![
-        Line::from(Span::styled(format!("{} — from {} ({}), {}", info.title(), info.device, info.os, info.created), white)),
-        Line::from(""),
-    ];
-    if plan.is_empty() {
-        lines.push(Line::from(Span::styled("Nothing to import — this device already matches.", white)));
+/// The preview as a list to tick. Built the same way for drawing, keys and swipes, so they
+/// always agree on what each row is.
+struct Checklist<'a> {
+    plan: &'a ImportPlan,
+    cursor: Option<usize>,
+    /// What each row ticks. None = shown but never imported.
+    picks: Vec<Option<Pick>>,
+    /// Every line, with the row it belongs to.
+    lines: Vec<(Option<usize>, Line<'static>)>,
+}
+
+impl Checklist<'_> {
+    fn text(&mut self, text: impl Into<String>, style: Style) {
+        self.lines.push((None, Line::from(Span::styled(text.into(), style))));
     }
 
-    if !plan.changes.is_empty() {
-        lines.push(Line::from(Span::styled(format!("Settings that will change ({})", plan.changes.len()), head)));
-        for c in &plan.changes {
-            lines.push(Line::from(vec![
-                Span::styled(format!("  {}: ", c.name), white),
-                Span::styled(c.old.clone(), dim()),
-                Span::styled(" → ", dim()),
-                Span::styled(c.new.clone(), Style::default().fg(Color::Green)),
-            ]));
-            if let Some(app) = &c.needs {
-                lines.push(Line::from(Span::styled(format!("    only if {} is reinstalled", app), dim())));
-            }
+    fn row(&mut self, indent: &str, pick: Option<Pick>, text: Vec<Span<'static>>) {
+        let selected = self.cursor == Some(self.picks.len());
+        let tick = match pick.as_ref().map_or((0, 0), |p| self.plan.ticked(p)) {
+            (_, 0) => "   ",
+            (0, _) => "[ ]",
+            (on, all) if on == all => "[✓]",
+            _ => "[-]",
+        };
+        let prefix = if selected { "» " } else { "  " };
+        let mut spans = vec![Span::styled(format!("{}{}{} ", prefix, indent, tick), row_style(false))];
+        spans.extend(text);
+        if selected {
+            spans.iter_mut().for_each(|s| s.style = row_style(true));
         }
-        lines.push(Line::from(""));
+        self.lines.push((Some(self.picks.len()), Line::from(spans)));
+        self.picks.push(pick);
+    }
+
+    /// A row that ticks everything under it.
+    fn heading(&mut self, title: &str, pick: Pick) {
+        let title = match self.plan.ticked(&pick) {
+            (_, 0) => title.to_string(),
+            (on, all) => format!("{} ({} of {})", title, on, all),
+        };
+        let style = Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD);
+        self.row("", Some(pick), vec![Span::styled(title, style)]);
+    }
+
+    /// More about the row above.
+    fn detail(&mut self, text: String, style: Style) {
+        let row = self.picks.len().checked_sub(1);
+        self.lines.push((row, Line::from(Span::styled(format!("        {}", text), style))));
+    }
+}
+
+fn checklist(plan: &ImportPlan, cursor: Option<usize>) -> Checklist<'_> {
+    let white = Style::default().fg(Color::White);
+    let info = &plan.info;
+    let mut list = Checklist { plan, cursor, picks: Vec::new(), lines: Vec::new() };
+    list.text(format!("{} — from {} ({}), {}", info.title(), info.device, info.os, info.created), white);
+    list.text("", white);
+    if plan.is_empty() {
+        list.text("Nothing to import — this device already matches.", white);
+    } else {
+        list.heading("Everything", Pick::Everything);
+    }
+
+    let mut section = None;
+    for (i, c) in plan.changes.iter().enumerate() {
+        if section != Some(&c.section) {
+            section = Some(&c.section);
+            list.text("", white);
+            list.heading(&c.section, Pick::Section(c.section.clone()));
+        }
+        list.row(
+            "  ",
+            Some(Pick::Setting(i)),
+            vec![
+                Span::styled(format!("{}: ", c.name), white),
+                Span::styled(format!("{} → ", c.old), dim()),
+                Span::styled(c.new.clone(), Style::default().fg(Color::Green)),
+            ],
+        );
+        if let Some(app) = &c.needs {
+            list.detail(format!("only if {} is reinstalled", app), dim());
+        }
     }
 
     if !plan.missing.is_empty() {
-        lines.push(Line::from(Span::styled(
-            format!("Installed there but not here ({})", plan.missing.len()),
-            head,
-        )));
-        for m in &plan.missing {
-            let kind = if m.dashboard { "Dashboard" } else { "App" };
-            match m.location {
-                Some(loc) => {
-                    lines.push(Line::from(vec![
-                        Span::styled(format!("  {} ", m.label), white),
-                        Span::styled(format!("({}) → {}", kind, loc.label()), dim()),
-                    ]));
-                    if m.unknown_here() {
-                        lines.push(Line::from(Span::styled(
-                            format!("    new to this App Store: {}", m.repository),
-                            Style::default().fg(Color::Yellow),
-                        )));
-                    }
-                }
-                None => {
-                    lines.push(Line::from(vec![
-                        Span::styled(format!("  {} ", m.label), white),
-                        Span::styled(format!("({})", kind), dim()),
-                    ]));
-                    lines.push(Line::from(Span::styled(
-                        "    can't be installed: not in either App Store list",
-                        Style::default().fg(Color::Red),
-                    )));
-                }
-            }
+        list.text("", white);
+        list.heading("Installed there but not here", Pick::Apps);
+    }
+    for (i, m) in plan.missing.iter().enumerate() {
+        let kind = if m.dashboard { "Dashboard" } else { "App" };
+        let about = match m.location {
+            Some(location) => format!("({}) → {}", kind, location.label()),
+            None => format!("({})", kind),
+        };
+        let text = vec![Span::styled(format!("{} ", m.label), white), Span::styled(about, dim())];
+        list.row("  ", m.location.map(|_| Pick::App(i)), text);
+        if m.location.is_none() {
+            list.detail("can't be installed: not in either App Store list".into(), Style::default().fg(Color::Red));
+        } else if m.unknown_here() {
+            list.detail(format!("new to this App Store: {}", m.repository), Style::default().fg(Color::Yellow));
         }
-        lines.push(Line::from(""));
     }
 
     let skipped = [
@@ -390,23 +434,22 @@ fn preview_lines(plan: &ImportPlan) -> Vec<Line<'static>> {
         if names.is_empty() {
             continue;
         }
-        lines.push(Line::from(Span::styled(format!("{} ({})", title, names.len()), dim().add_modifier(Modifier::BOLD))));
+        list.text("", white);
+        list.text(format!("      {} ({})", title, names.len()), dim().add_modifier(Modifier::BOLD));
         for name in names {
-            lines.push(Line::from(Span::styled(format!("  {}", name), dim())));
+            list.row("  ", None, vec![Span::styled(name.clone(), dim())]);
         }
-        lines.push(Line::from(""));
     }
-    lines
+    list
 }
 
-fn render_preview(frame: &mut Frame, area: Rect, plan: &ImportPlan, scroll: usize, cursor: usize) {
+fn render_preview(frame: &mut Frame, area: Rect, plan: &ImportPlan, row: usize, button: Option<usize>) {
     hits::overlay(area, Target::Nothing);
-    hits::scroll(area, Scroll::SettingsDialog);
     frame.render_widget(Clear, area);
     let block = Block::default()
         .borders(Borders::ALL)
         .border_type(BorderType::Rounded)
-        .title(" Import Preview ")
+        .title(" Choose What to Import ")
         .style(Style::default().fg(Color::Cyan).bg(Color::Black));
     let inner = block.inner(area).inner(Margin { horizontal: 1, vertical: 0 });
     frame.render_widget(block, area);
@@ -415,15 +458,44 @@ fn render_preview(frame: &mut Frame, area: Rect, plan: &ImportPlan, scroll: usiz
         .constraints([Constraint::Fill(1), Constraint::Length(1), Constraint::Length(1)])
         .split(inner);
 
-    let lines = preview_lines(plan);
-    let max_scroll = lines.len().saturating_sub(rows[0].height as usize);
-    let shown: Vec<Line> = lines.into_iter().skip(scroll.min(max_scroll)).collect();
+    let list = checklist(plan, button.is_none().then_some(row));
+    let visible = (rows[0].height as usize).max(1);
+    // Scrolled so that the whole selected row stays on screen, details included
+    let bottom = list.lines.iter().rposition(|(r, _)| *r == Some(row)).unwrap_or(0);
+    let first = bottom.saturating_sub(visible - 1);
+    hits::scroll(area, Scroll::ImportPreview(hits::List { first, visible, total: list.lines.len() }));
+    let hint = match button {
+        None => "↑↓ move · Enter or Space tick · ←→ Import / Cancel",
+        Some(_) if list.picks.is_empty() => "←→ choose · Enter confirm",
+        Some(_) => "←→ choose · Enter confirm · ↑ back to the list",
+    };
+    let mut shown = Vec::new();
+    for (row, line) in list.lines.into_iter().skip(first).take(visible) {
+        if let Some(row) = row {
+            hits::row(hits::line(rows[0], shown.len()), Target::ImportRow(row));
+        }
+        shown.push(line);
+    }
     frame.render_widget(Paragraph::new(shown), rows[0]);
-    let hint = if max_scroll > 0 { "↑↓ scroll · ←→ choose · Enter confirm" } else { "←→ choose · Enter confirm" };
     frame.render_widget(Paragraph::new(Span::styled(hint, dim())), rows[1]);
-    let row = buttons(&["Import", "Cancel"], cursor);
+    let import = match plan.ticked(&Pick::Everything).0 {
+        0 => "Import".to_string(),
+        n => format!("Import {}", n),
+    };
+    let row = buttons(&[&import, "Cancel"], button.unwrap_or(usize::MAX));
     hit_buttons(rows[2], 0, &row);
     frame.render_widget(Paragraph::new(row), rows[2]);
+}
+
+/// Import and queue the ticked apps, import only the settings (when any can go without
+/// the apps), back.
+fn queue_buttons(plan: &ImportPlan) -> Vec<String> {
+    let mut labels = vec![format!("Import & Queue {}", plan.apps().count())];
+    if plan.settings(false).next().is_some() {
+        labels.push("Settings Only".into());
+    }
+    labels.push("Back".into());
+    labels
 }
 
 // ── Keys ─────────────────────────────────────────────────────────────────────
@@ -521,7 +593,9 @@ pub fn handle_dialog(action: Action, ss: &mut SettingsState) -> Option<String> {
                         let info = ss.backup.list.get(index)?.clone();
                         return match backup::plan(&info) {
                             Ok(plan) => {
-                                ss.backup.dialog = Some(Dialog::Preview { plan, scroll: 0, cursor: 0 });
+                                // Start on the button when there is nothing to choose
+                                let button = plan.is_empty().then_some(0);
+                                ss.backup.dialog = Some(Dialog::Preview { plan, row: 0, button });
                                 None
                             }
                             Err(e) => Some(e),
@@ -559,45 +633,58 @@ pub fn handle_dialog(action: Action, ss: &mut SettingsState) -> Option<String> {
             ss.backup.dialog = Some(Dialog::ConfirmDelete { index, cursor });
             None
         }
-        Dialog::Preview { plan, mut scroll, mut cursor } => {
-            match action {
-                Action::Up => scroll = scroll.saturating_sub(1),
-                // Clamped against the real height when drawn
-                Action::Down => scroll = (scroll + 1).min(preview_lines(&plan).len()),
-                Action::Left => cursor = 0,
-                Action::Right => cursor = 1,
-                Action::Enter if cursor == 0 => {
+        Dialog::Preview { mut plan, mut row, mut button } => {
+            let picks = checklist(&plan, None).picks;
+            let mut message = None;
+            match (action, button) {
+                (Action::Back, _) => return None,
+                (Action::Enter, None) => {
+                    if let Some(Some(pick)) = picks.get(row) {
+                        plan.toggle(pick);
+                    }
+                }
+                (Action::Enter, Some(0)) => {
                     if plan.is_empty() {
                         return Some("Nothing to import — this device already matches that backup.".into());
                     }
-                    if plan.queue_count() > 0 {
-                        ss.backup.dialog = Some(Dialog::ConfirmQueue { plan, cursor: 0 });
-                    } else {
-                        ss.backup.pending = Some((plan, false));
+                    if plan.apps().next().is_some() {
+                        ss.backup.dialog = Some(Dialog::ConfirmQueue { plan, row, cursor: 0 });
+                        return None;
                     }
-                    return None;
+                    if plan.settings(false).next().is_some() {
+                        ss.backup.pending = Some((plan, false));
+                        return None;
+                    }
+                    message = Some("Nothing is ticked. Tick what you want to import first.".into());
                 }
-                Action::Enter | Action::Back => return None,
+                (Action::Enter, Some(_)) => return None,
+                (Action::Left, _) | (Action::Right, None) => button = Some(0),
+                (Action::Right, Some(_)) => button = Some(1),
+                (Action::Up, None) => row = row.saturating_sub(1),
+                (Action::Up, Some(_)) if !picks.is_empty() => button = None,
+                (Action::Down, None) if row + 1 < picks.len() => row += 1,
+                (Action::Down, None) => button = Some(0),
                 _ => {}
             }
-            ss.backup.dialog = Some(Dialog::Preview { plan, scroll, cursor });
-            None
+            ss.backup.dialog = Some(Dialog::Preview { plan, row, button });
+            message
         }
-        Dialog::ConfirmQueue { plan, mut cursor } => {
+        Dialog::ConfirmQueue { plan, row, mut cursor } => {
+            let back = queue_buttons(&plan).len() - 1;
             match action {
-                Action::Left | Action::Up => step(&mut cursor, 3, false),
-                Action::Right | Action::Down => step(&mut cursor, 3, true),
-                Action::Enter if cursor < 2 => {
+                Action::Left | Action::Up => step(&mut cursor, back + 1, false),
+                Action::Right | Action::Down => step(&mut cursor, back + 1, true),
+                Action::Enter if cursor < back => {
                     ss.backup.pending = Some((plan, cursor == 0));
                     return None;
                 }
                 Action::Enter | Action::Back => {
-                    ss.backup.dialog = Some(Dialog::Preview { plan, scroll: 0, cursor: 0 });
+                    ss.backup.dialog = Some(Dialog::Preview { plan, row, button: None });
                     return None;
                 }
                 _ => {}
             }
-            ss.backup.dialog = Some(Dialog::ConfirmQueue { plan, cursor });
+            ss.backup.dialog = Some(Dialog::ConfirmQueue { plan, row, cursor });
             None
         }
     }
@@ -615,20 +702,36 @@ pub fn select_button(ss: &mut SettingsState, i: usize) {
                 ss.backup.dialog = None;
             }
         }
+        Some(Dialog::Preview { button, .. }) => *button = Some(i),
         Some(
-            Dialog::Menu { cursor, .. }
-            | Dialog::ConfirmDelete { cursor, .. }
-            | Dialog::Preview { cursor, .. }
-            | Dialog::ConfirmQueue { cursor, .. },
+            Dialog::Menu { cursor, .. } | Dialog::ConfirmDelete { cursor, .. } | Dialog::ConfirmQueue { cursor, .. },
         ) => *cursor = i,
         None => {}
     }
 }
 
-pub fn scroll_preview(ss: &mut SettingsState, rows: isize) {
-    if let Some(Dialog::Preview { plan, scroll, .. }) = ss.backup.dialog.as_mut() {
-        *scroll = scroll.saturating_add_signed(rows).min(preview_lines(plan).len());
-    }
+/// Move to row `i` of the preview, ready for Enter. True if it was selected already.
+pub fn select_import_row(ss: &mut SettingsState, i: usize) -> bool {
+    let Some(Dialog::Preview { row, button, .. }) = ss.backup.dialog.as_mut() else { return false };
+    let was = button.is_none() && *row == i;
+    *row = i;
+    *button = None;
+    was
+}
+
+/// Swipe the preview by `rows` lines; `shown` is the part of it on screen. The cursor
+/// always gets to another row, even when the line that comes into view is not one.
+pub fn scroll_preview(ss: &mut SettingsState, shown: hits::List, rows: i32) {
+    let Some(Dialog::Preview { plan, row, .. }) = ss.backup.dialog.as_mut() else { return };
+    let Some(line) = shown.cursor_after(rows) else { return };
+    let list = checklist(plan, None);
+    let last = list.picks.len().saturating_sub(1);
+    let next = if rows > 0 {
+        list.lines.iter().skip(line).find_map(|(r, _)| *r).unwrap_or(last).max(*row + 1)
+    } else {
+        list.lines.iter().take(line + 1).rev().find_map(|(r, _)| *r).unwrap_or(0).min(row.saturating_sub(1))
+    };
+    *row = next.min(last);
 }
 
 /// True for the "Restore tuiOS Settings to Default" row.
@@ -636,11 +739,15 @@ pub fn resets_everything(row: usize) -> bool {
     matches!(ROWS.get(row), Some(Row::RestoreDefaults))
 }
 
-/// Raw keys while a dialog is open: Esc closes it, and typing a label without the
-/// on-screen keyboard. None = not handled here; Some(popup) = handled.
+/// Raw keys while a dialog is open: Esc closes it, Space ticks a row of the preview, and
+/// typing a label without the on-screen keyboard. None = not handled here; Some(popup) =
+/// handled.
 pub fn handle_raw(key: KeyEvent, ss: &mut SettingsState) -> Option<Option<String>> {
     if key.code == KeyCode::Esc {
         return Some(handle_dialog(Action::Back, ss));
+    }
+    if key.code == KeyCode::Char(' ') && matches!(ss.backup.dialog, Some(Dialog::Preview { button: None, .. })) {
+        return Some(handle_dialog(Action::Enter, ss));
     }
     let typing = matches!(ss.backup.dialog, Some(Dialog::Label { .. })) && !ss.backup.osk.visible;
     if !typing {
@@ -663,5 +770,102 @@ pub fn handle_raw(key: KeyEvent, ss: &mut SettingsState) -> Option<Option<String
             Some(do_export(ss, &text))
         }
         _ => Some(None),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::backup::sample_plan;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn preview() -> SettingsState {
+        let mut ss = SettingsState::new();
+        ss.backup.dialog = Some(Dialog::Preview { plan: sample_plan(), row: 0, button: None });
+        ss
+    }
+
+    fn press(ss: &mut SettingsState, actions: &[Action]) -> Option<String> {
+        actions.iter().fold(None, |_, action| handle_dialog(*action, ss))
+    }
+
+    fn at(ss: &SettingsState) -> usize {
+        match &ss.backup.dialog {
+            Some(Dialog::Preview { row, .. }) => *row,
+            other => panic!("not in the preview: {:?}", other),
+        }
+    }
+
+    fn screen(ss: &SettingsState, width: u16, height: u16) -> Vec<String> {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| render_list(f, f.area(), 0, &ss.backup)).unwrap();
+        let buffer = terminal.backend().buffer().clone();
+        buffer.content.chunks(width as usize).map(|row| row.iter().map(|c| c.symbol()).collect()).collect()
+    }
+
+    fn has(shown: &[String], text: &str) -> bool {
+        shown.iter().any(|line| line.contains(text))
+    }
+
+    #[test]
+    fn only_what_is_ticked_goes_to_the_import() {
+        use Action::*;
+        let mut ss = preview();
+        // Untick everything, then tick Appearance › Accent Color
+        press(&mut ss, &[Enter, Down, Down, Down, Down, Enter]);
+        let shown = screen(&ss, 80, 30);
+        assert!(has(&shown, "[-] Everything (1 of 5)") && has(&shown, "[-] Appearance (1 of 2)"), "{:#?}", shown);
+        assert!(has(&shown, "»   [✓] Accent Color: Old → Red") && has(&shown, "[ ] Border Style"), "{:#?}", shown);
+
+        press(&mut ss, &[Right, Enter]);
+        assert!(!ss.dialog_open(), "no apps are ticked, so there is nothing more to ask");
+        let (plan, queue_apps) = ss.backup.pending.take().unwrap();
+        assert_eq!(plan.settings(queue_apps).map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Accent Color"]);
+    }
+
+    #[test]
+    fn importing_nothing_keeps_the_preview_open() {
+        let mut ss = preview();
+        let message = press(&mut ss, &[Action::Enter, Action::Right, Action::Enter]);
+        assert!(message.unwrap().contains("Nothing is ticked"));
+        assert!(ss.dialog_open() && ss.backup.pending.is_none());
+    }
+
+    #[test]
+    fn settings_only_is_offered_when_there_are_some() {
+        use Action::*;
+        let mut ss = preview();
+        press(&mut ss, &[Right, Enter]);
+        assert!(has(&screen(&ss, 80, 30), "[ Settings Only ]"));
+        press(&mut ss, &[Back]);
+        assert!(has(&screen(&ss, 80, 30), "[✓] Everything (5 of 5)"), "going back keeps the ticks");
+
+        // Untick everything, then tick the hotkey, which brings its app along
+        press(&mut ss, &[Enter, Down, Down, Down, Down, Down, Down, Down, Enter, Right, Enter]);
+        let shown = screen(&ss, 80, 30);
+        assert!(has(&shown, "[ Import & Queue 1 ]") && !has(&shown, "Settings Only"), "{:#?}", shown);
+        press(&mut ss, &[Right, Enter]);
+        assert!(ss.dialog_open() && ss.backup.pending.is_none(), "the second button is Back");
+    }
+
+    #[test]
+    fn swipes_and_taps_reach_every_row() {
+        let last = checklist(&sample_plan(), None).picks.len() - 1;
+        for (width, height) in [(1, 1), (20, 5), (45, 9)] {
+            let mut ss = preview();
+            for rows in [1, -1, 3, -3] {
+                for _ in 0..40 {
+                    hits::begin(true);
+                    let shown = screen(&ss, width, height);
+                    if let Some(y) = shown.iter().position(|line| line.contains('»')) {
+                        assert_eq!(hits::tap_at(3, y as u16).map(|h| h.target), Some(Target::ImportRow(at(&ss))));
+                    }
+                    let Some(Scroll::ImportPreview(list)) = hits::scroll_at(0, 0) else { panic!("can't be swiped") };
+                    scroll_preview(&mut ss, list, rows);
+                }
+                assert_eq!(at(&ss) == last, rows > 0, "{}x{}: stuck on {}", width, height, at(&ss));
+            }
+        }
+        hits::begin(false);
     }
 }

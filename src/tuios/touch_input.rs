@@ -474,7 +474,8 @@ fn tap(hit: Hit, c: &mut Ctx) -> Vec<KeyEvent> {
         Target::SettingsCategory(_)
         | Target::SettingsRow(_)
         | Target::SettingsStep(_)
-        | Target::SettingsDialog(_) => tap_settings(hit.target, one_tap, c),
+        | Target::SettingsDialog(_)
+        | Target::ImportRow(_) => tap_settings(hit.target, one_tap, c),
         Target::Store(target) => tap_store(target, one_tap, c),
         Target::Tm(target) => tap_task_manager(target, one_tap, c),
     }
@@ -544,6 +545,10 @@ fn tap_settings(target: Target, one_tap: bool, c: &mut Ctx) -> Vec<KeyEvent> {
         Target::SettingsDialog(i) => {
             settings::page::select_dialog_button(ss, i);
             if ss.dialog_open() { enter } else { Vec::new() }
+        }
+        Target::ImportRow(i) => {
+            let was = settings::pages::backup::select_import_row(ss, i);
+            if one_tap || was { enter } else { Vec::new() }
         }
         Target::SettingsRow(i) => {
             if ss.editing_setting && settings::page::uses_vertical_cycle(ss) && ss.right_cursor != i {
@@ -858,7 +863,8 @@ fn scroll(x: u16, y: u16, rows: i32, c: &mut Ctx) {
             let max = state.settings.terminal_output.len().saturating_sub(1);
             state.settings.terminal_scroll = shifted(state.settings.terminal_scroll, max);
         }
-        Scroll::SettingsDialog => settings::page::scroll_dialog(&mut state.settings, by),
+        Scroll::SettingsDialog => settings::pages::developer::scroll_dialog(&mut state.settings, by),
+        Scroll::ImportPreview(list) => settings::pages::backup::scroll_preview(&mut state.settings, list, rows),
         Scroll::Developer(list) => {
             if let Some(line) = list.cursor_after(rows) {
                 settings::pages::developer::select_line(&mut state.settings, line);

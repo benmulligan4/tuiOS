@@ -30,6 +30,9 @@ const DEVICE_SPECIFIC: &[&str] = &[
     "developer",
 ];
 
+/// Heading for settings that are not in a section, like the default dashboard.
+const GENERAL: &str = "General";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BackupKind {
     Export,
@@ -207,12 +210,16 @@ fn restore(mut settings: Value, name: &str) -> Result<String, String> {
 pub struct Change {
     keys: Vec<String>,
     value: Value,
-    /// "Appearance › Accent Color"
+    /// "Appearance", or `GENERAL` for settings that are not in a section.
+    pub section: String,
+    /// "Accent Color"
     pub name: String,
     pub old: String,
     pub new: String,
     /// Points at this app/dashboard, which is only applied if it gets queued for install.
     pub needs: Option<String>,
+    /// Ticked in the preview. See `ImportPlan::takes` for whether it is really imported.
+    selected: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -225,11 +232,44 @@ pub struct MissingApp {
     pub repository: String,
     /// App Store entry to add first, when this device's store has never heard of the app.
     new_entry: Option<Value>,
+    /// Ticked in the preview. Never true without a `location`.
+    selected: bool,
 }
 
 impl MissingApp {
     pub fn unknown_here(&self) -> bool {
         self.new_entry.is_some()
+    }
+}
+
+/// Something in the preview that can be ticked.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Pick {
+    Everything,
+    /// Every setting in the section with this name.
+    Section(String),
+    Setting(usize),
+    Apps,
+    App(usize),
+}
+
+impl Pick {
+    fn has_setting(&self, i: usize, change: &Change) -> bool {
+        match self {
+            Pick::Everything => true,
+            Pick::Section(name) => change.section == *name,
+            Pick::Setting(n) => *n == i,
+            Pick::Apps | Pick::App(_) => false,
+        }
+    }
+
+    fn has_app(&self, i: usize, app: &MissingApp) -> bool {
+        app.location.is_some()
+            && match self {
+                Pick::Everything | Pick::Apps => true,
+                Pick::App(n) => *n == i,
+                Pick::Section(_) | Pick::Setting(_) => false,
+            }
     }
 }
 
@@ -246,12 +286,55 @@ pub struct ImportPlan {
 }
 
 impl ImportPlan {
-    pub fn queue_count(&self) -> usize {
-        self.missing.iter().filter(|m| m.location.is_some()).count()
+    /// True when there is nothing to choose from.
+    pub fn is_empty(&self) -> bool {
+        self.changes.is_empty() && self.missing.iter().all(|m| m.location.is_none())
     }
 
-    pub fn is_empty(&self) -> bool {
-        self.changes.is_empty() && self.queue_count() == 0
+    /// The ticked apps.
+    pub fn apps(&self) -> impl Iterator<Item = &MissingApp> {
+        self.missing.iter().filter(|m| m.selected)
+    }
+
+    /// The settings that would be imported, with or without installing the ticked apps.
+    pub fn settings(&self, queue_apps: bool) -> impl Iterator<Item = &Change> {
+        self.changes.iter().filter(move |c| self.takes(c) && (queue_apps || c.needs.is_none()))
+    }
+
+    /// Ticked, and so is the app it needs.
+    fn takes(&self, change: &Change) -> bool {
+        change.selected && change.needs.as_ref().map_or(true, |key| self.apps().any(|a| a.key == *key))
+    }
+
+    /// How many of the settings and apps in `pick` are ticked, and how many there are.
+    pub fn ticked(&self, pick: &Pick) -> (usize, usize) {
+        let settings =
+            self.changes.iter().enumerate().filter(|(i, c)| pick.has_setting(*i, c)).map(|(_, c)| self.takes(c));
+        let apps = self.missing.iter().enumerate().filter(|(i, m)| pick.has_app(*i, m)).map(|(_, m)| m.selected);
+        settings.chain(apps).fold((0, 0), |(on, total), ticked| (on + ticked as usize, total + 1))
+    }
+
+    /// Untick `pick` if all of it is ticked, otherwise tick all of it. Ticking a setting
+    /// also ticks the app it needs.
+    pub fn toggle(&mut self, pick: &Pick) {
+        let (ticked, total) = self.ticked(pick);
+        let on = ticked < total;
+        let mut needed = HashSet::new();
+        for (i, change) in self.changes.iter_mut().enumerate() {
+            if pick.has_setting(i, change) {
+                change.selected = on;
+                if on {
+                    needed.extend(change.needs.clone());
+                }
+            }
+        }
+        for (i, app) in self.missing.iter_mut().enumerate() {
+            if pick.has_app(i, app) {
+                app.selected = on;
+            } else if app.location.is_some() && needed.contains(&app.key) {
+                app.selected = true;
+            }
+        }
     }
 }
 
@@ -310,6 +393,12 @@ pub(super) fn pretty(keys: &[String]) -> String {
         .map(|(i, k)| if keys[0] == "app_store" && i == 2 { clean_text(k) } else { title_case(k) })
         .collect::<Vec<_>>()
         .join(" › ")
+}
+
+/// "Appearance › Accent Color" → ("Appearance", "Accent Color")
+fn in_section(name: &str) -> (String, String) {
+    let (section, name) = name.split_once(" › ").unwrap_or((GENERAL, name));
+    (section.to_string(), name.to_string())
 }
 
 pub(super) fn show(value: Option<&Value>) -> String {
@@ -401,13 +490,15 @@ pub fn plan(info: &BackupInfo) -> Result<ImportPlan, String> {
             let text = |v: Option<&Value>, field: &str| {
                 v.and_then(|m| m.get(field)).and_then(|s| s.as_str()).map(clean_text)
             };
+            let location = meta.map(|m| pick_location(m, entry.get("source").and_then(|v| v.as_str())));
             missing.push(MissingApp {
                 key: key.clone(),
                 label: text(meta, "label").or_else(|| text(Some(entry), "label")).unwrap_or_else(|| clean_text(key)),
                 dashboard,
-                location: meta.map(|m| pick_location(m, entry.get("source").and_then(|v| v.as_str()))),
+                location,
                 repository: text(meta, "repository").unwrap_or_default(),
                 new_entry,
+                selected: location.is_some(),
             });
         }
     }
@@ -441,20 +532,25 @@ pub fn plan(info: &BackupInfo) -> Result<ImportPlan, String> {
             }
             _ => None,
         };
-        changes.push(Change { old: show(old), new: show(Some(&value)), keys, value, name, needs });
+        let (section, name) = in_section(&name);
+        let (old, new) = (show(old), show(Some(&value)));
+        changes.push(Change { keys, value, section, name, old, new, needs, selected: true });
     }
+    // Settings outside a section can be anywhere in the file, but are listed together
+    changes.sort_by_key(|c| c.section != GENERAL);
 
     Ok(ImportPlan { info: info.clone(), changes, device_specific, unavailable, missing })
 }
 
-/// Back up the current setup, merge the plan into settings.json and, when `queue_apps`,
-/// add unknown apps to this App Store. Returns the install jobs for the caller to queue.
+/// Back up the current setup, merge the ticked settings into settings.json and, when
+/// `queue_apps`, add any ticked apps this App Store has never heard of to it. Returns the
+/// install jobs for the caller to queue.
 pub fn apply(plan: &ImportPlan, queue_apps: bool) -> Result<Applied, String> {
     export("", BackupKind::Auto).map_err(|e| format!("Import cancelled — could not back up first: {}", e))?;
 
     let mut settings = persistence::load();
     let mut count = 0;
-    for change in plan.changes.iter().filter(|c| c.needs.is_none() || queue_apps) {
+    for change in plan.settings(queue_apps) {
         set_path(&mut settings, &change.keys, change.value.clone());
         count += 1;
     }
@@ -464,7 +560,7 @@ pub fn apply(plan: &ImportPlan, queue_apps: bool) -> Result<Applied, String> {
     if queue_apps {
         let mut registered = registry::load_registered_apps();
         let mut added = false;
-        for app in &plan.missing {
+        for app in plan.apps() {
             let Some(location) = app.location else { continue };
             if let Some(entry) = &app.new_entry {
                 registered.insert(app.key.clone(), entry.clone());
@@ -485,12 +581,96 @@ pub fn apply(plan: &ImportPlan, queue_apps: bool) -> Result<Applied, String> {
     Ok(Applied { settings: count, jobs })
 }
 
+/// Two Appearance settings, one outside any section, a hotkey for btop (which can be
+/// installed) and an app that can't be.
+#[cfg(test)]
+pub(super) fn sample_plan() -> ImportPlan {
+    let change = |path: &str, value: &str| {
+        let keys: Vec<String> = path.split('.').map(str::to_string).collect();
+        let value = Value::from(value);
+        let (section, name) = in_section(&pretty(&keys));
+        let needs = referenced(&keys, &value);
+        Change { section, name, old: "Old".into(), new: show(Some(&value)), needs, selected: true, keys, value }
+    };
+    let app = |key: &str, location: Option<InstallLocation>| MissingApp {
+        key: key.into(),
+        label: key.into(),
+        dashboard: false,
+        location,
+        repository: String::new(),
+        new_entry: None,
+        selected: location.is_some(),
+    };
+    ImportPlan {
+        info: BackupInfo {
+            path: "backup.json".into(),
+            kind: BackupKind::Export,
+            label: "My Pi".into(),
+            device: "pi".into(),
+            os: "linux".into(),
+            created: "2026-12-22 12:00".into(),
+            created_unix: 0,
+        },
+        changes: vec![
+            change("theme", "dark"),
+            change("appearance.accent_color", "Red"),
+            change("appearance.border_style", "Double"),
+            change("hotkeys.key_1", "app:btop"),
+        ],
+        device_specific: vec!["Display › Fullscreen".into()],
+        unavailable: Vec::new(),
+        missing: vec![app("btop", Some(InstallLocation::Global)), app("lost", None)],
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn keys(path: &str) -> Vec<String> {
         path.split('.').map(str::to_string).collect()
+    }
+
+    fn names(plan: &ImportPlan, queue_apps: bool) -> Vec<&str> {
+        plan.settings(queue_apps).map(|c| c.name.as_str()).collect()
+    }
+
+    #[test]
+    fn only_ticked_settings_are_imported() {
+        let mut plan = sample_plan();
+        assert_eq!(names(&plan, true), ["Theme", "Accent Color", "Border Style", "Key 1"]);
+        plan.toggle(&Pick::Setting(1));
+        assert_eq!(names(&plan, true), ["Theme", "Border Style", "Key 1"]);
+
+        let appearance = Pick::Section("Appearance".into());
+        assert_eq!(plan.ticked(&appearance), (1, 2));
+        plan.toggle(&appearance);
+        assert_eq!(plan.ticked(&appearance), (2, 2), "a partly ticked section fills up first");
+        plan.toggle(&appearance);
+        assert_eq!(names(&plan, true), ["Theme", "Key 1"]);
+
+        plan.toggle(&Pick::Everything);
+        plan.toggle(&Pick::Everything);
+        assert_eq!(plan.ticked(&Pick::Everything), (0, 5), "an app that can't be installed doesn't count");
+        assert!(names(&plan, true).is_empty() && plan.apps().next().is_none());
+    }
+
+    #[test]
+    fn a_setting_goes_with_the_app_it_needs() {
+        let mut plan = sample_plan();
+        let hotkey = Pick::Setting(3);
+        assert!(!names(&plan, false).contains(&"Key 1"), "not without installing the apps");
+
+        plan.toggle(&Pick::App(0));
+        assert_eq!(plan.ticked(&hotkey), (0, 1));
+        assert!(!names(&plan, true).contains(&"Key 1"));
+
+        plan.toggle(&hotkey);
+        assert_eq!(plan.ticked(&Pick::App(0)), (1, 1), "ticking the setting ticks its app");
+        assert!(names(&plan, true).contains(&"Key 1"));
+
+        plan.toggle(&Pick::App(1));
+        assert_eq!(plan.apps().count(), 1, "an app that can't be installed can't be ticked");
     }
 
     #[test]

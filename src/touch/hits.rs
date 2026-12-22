@@ -46,6 +46,8 @@ pub enum Target {
     /// The ◄ (false) or ► (true) of the setting being changed.
     SettingsStep(bool),
     SettingsDialog(usize),
+    /// A row of the import preview.
+    ImportRow(usize),
     Store(StoreTap),
     Tm(TmTap),
 }
@@ -101,7 +103,10 @@ pub enum Scroll {
     /// The log viewer; holds how far back it can go.
     Logs(usize),
     SettingsOutput,
+    /// A Developer dialog's text.
     SettingsDialog,
+    /// The import preview; its rows are lines on screen.
+    ImportPreview(List),
     Backups(List),
     /// A Developer list; its rows are lines on screen.
     Developer(List),

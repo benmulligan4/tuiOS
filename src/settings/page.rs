@@ -396,11 +396,3 @@ pub fn select_dialog_button(ss: &mut SettingsState, i: usize) {
         backup::select_button(ss, i);
     }
 }
-
-pub fn scroll_dialog(ss: &mut SettingsState, rows: isize) {
-    if ss.dev.dialog.is_some() {
-        developer::scroll_dialog(ss, rows);
-    } else {
-        backup::scroll_preview(ss, rows);
-    }
-}
