@@ -9,6 +9,8 @@ use ratatui::{
     Frame,
 };
 
+use crate::touch::hits;
+
 use super::graphs::{self, Series};
 use super::metrics::{self, IfaceStat, Metrics};
 use super::netinfo::{self, NetExtras, Wifi};
@@ -353,6 +355,7 @@ fn render_table(
 
     let visible = inner.height.saturating_sub(1) as usize;
     let scroll = tm.net_cursor.saturating_sub(visible.saturating_sub(1));
+    hits::scroll(area, hits::Scroll::TmInterfaces(hits::List { first: scroll, visible, total: table.len() }));
     for (idx, row) in table.iter().enumerate().skip(scroll).take(visible) {
         let style = if idx == tm.net_cursor && focused {
             Style::default().fg(Color::Black).bg(accent)
@@ -363,6 +366,7 @@ fn render_table(
         } else {
             Style::default().fg(Color::White)
         };
+        hits::row(hits::line(inner, lines.len()), hits::Target::Tm(hits::TmTap::Interface(idx)));
         lines.push(Line::from(Span::styled(table_line(tier, row), style)));
     }
     frame.render_widget(Paragraph::new(lines), inner);

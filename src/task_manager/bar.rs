@@ -11,6 +11,7 @@ use ratatui::{
     Frame,
 };
 
+use crate::touch::hits;
 use crate::tuios::models::{Action, FocusTarget, TuiosState};
 use crate::tuios::sessions::{Body, Kind, Phase, Session, SessionEvent, SessionId, Sessions};
 
@@ -589,6 +590,7 @@ pub fn render_bar(
     if left_marker {
         let text = format!("◀{}", bar.scroll);
         frame.render_widget(Paragraph::new(text).style(marker_style), Rect { x, y: info_y, width: MARKER_W, height: 1 });
+        hits::button(Rect { x, width: MARKER_W, ..area }, hits::Target::TileScroll(false));
         x += MARKER_W;
     }
     let mut selected_rect = None;
@@ -638,6 +640,7 @@ pub fn render_bar(
             join(frame, rect.x, y, colour, header_top, double);
             join(frame, rect.right() - 1, y, colour, header_top, double);
         }
+        hits::button(rect, hits::Target::Tile(tile.ident.clone()));
         if i == sel {
             selected_rect = Some(rect);
         }
@@ -650,6 +653,7 @@ pub fn render_bar(
             Paragraph::new(format!("{}▶", hidden)).alignment(Alignment::Right).style(marker_style),
             Rect { x: rx, y: info_y, width: MARKER_W, height: 1 },
         );
+        hits::button(Rect { x: rx, width: MARKER_W, ..area }, hits::Target::TileScroll(true));
     }
     selected_rect.filter(|_| focused)
 }
@@ -747,6 +751,11 @@ pub fn render_menu(frame: &mut Frame, area: Rect, tile: Rect, upward: bool, stat
         .style(Style::default().bg(Color::Black));
     let inner = block.inner(rect);
     frame.render_widget(block, rect);
+    hits::overlay(area, hits::Target::CloseMenus);
+    hits::area(rect, hits::Target::Nothing);
+    for i in 0..rows.len() {
+        hits::row(hits::line(inner, i), hits::Target::TileMenuRow(i));
+    }
     let lines: Vec<Line> = rows
         .iter()
         .enumerate()
@@ -909,6 +918,58 @@ pub fn handle_action(action: Action, state: &mut TuiosState, sessions: &mut Sess
             }
             Outcome::None
         }
+    }
+}
+
+// ── Touch ────────────────────────────────────────────────────────────────────
+
+/// A tapped tile. A background app comes to the front, so its id is returned; for
+/// anything else the tile's menu opens (or closes, if it was already open).
+pub fn tap_tile(ident: &TileKey, state: &mut TuiosState, sessions: &Sessions) -> Option<SessionId> {
+    let tiles = tiles(state, sessions, &super::bar_config::load());
+    let tile = tiles.iter().find(|t| t.ident == *ident)?;
+    let was_open = state.task_bar.menu.is_some() && state.task_bar.selected.as_ref() == Some(ident);
+    state.task_bar.selected = Some(ident.clone());
+    state.task_bar.menu = None;
+    if was_open {
+        state.task_bar.focused = false;
+        state.focus = FocusTarget::Main;
+        return None;
+    }
+    if let ([id], Status::Background | Status::Suspended) = (tile.ids.as_slice(), tile.status) {
+        return Some(*id);
+    }
+    state.focus = FocusTarget::Navbar;
+    state.task_bar.focused = true;
+    state.task_bar.menu = Some(match tile.ids.as_slice() {
+        [id] => Menu::Actions { id: *id, cursor: 0, from_group: false },
+        _ => Menu::Instances { cursor: 0 },
+    });
+    None
+}
+
+/// What a row of the open menu would quit, for confirming a tap on it.
+pub fn menu_row_quits(row: usize, state: &TuiosState, sessions: &Sessions) -> Option<String> {
+    match state.task_bar.menu.as_ref()? {
+        Menu::Actions { id, .. } => {
+            let s = sessions.get(*id)?;
+            (items_for(s).get(row) == Some(&Item::Do(TmAction::Quit))).then(|| s.label.clone())
+        }
+        Menu::Instances { .. } => {
+            let tiles = tiles(state, sessions, &super::bar_config::load());
+            let tile = tiles.get(selected_index(&state.task_bar, &tiles))?;
+            (row == tile.ids.len()).then(|| format!("all {}", tile.label))
+        }
+    }
+}
+
+/// Move the open menu's cursor. Returns whether it was there already.
+pub fn select_menu_row(row: usize, state: &mut TuiosState) -> bool {
+    match state.task_bar.menu.as_mut() {
+        Some(Menu::Instances { cursor } | Menu::Actions { cursor, .. }) => {
+            std::mem::replace(cursor, row) == row
+        }
+        None => false,
     }
 }
 

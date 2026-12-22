@@ -8,6 +8,7 @@ use ratatui::Frame;
 use unicode_width::UnicodeWidthStr;
 
 use super::readme_manager::{ReadmeContent, ReadmeView, BUTTONS};
+use crate::touch::hits::{self, Scroll, StoreTap, Target};
 
 const HINT: &str = " ↑↓ scroll · PgUp/PgDn · ←→ buttons · Enter select · q back ";
 
@@ -103,6 +104,8 @@ pub fn render_readme(frame: &mut Frame, area: Rect, view: &ReadmeView, accent: C
         spans.push(Span::styled(format!("[ {label} ]"), style));
         spans.push(Span::raw(" "));
     }
+    hits::scroll(area, Scroll::Readme);
+    hits::spans(row(1), 0, &spans, |i| (i % 2 == 0).then_some(Target::Store(StoreTap::ReadmeButton(i / 2))));
     frame.render_widget(Paragraph::new(Line::from(spans)), row(1));
 
     // Note (refresh result, warnings) or a separator with key hints
@@ -113,7 +116,7 @@ pub fn render_readme(frame: &mut Frame, area: Rect, view: &ReadmeView, accent: C
         }
         None => {
             let w = area.width as usize;
-            let hint = if focused && HINT.width() + 2 <= w { HINT } else { "" };
+            let hint = if focused && !hits::active() && HINT.width() + 2 <= w { HINT } else { "" };
             let tail = w.saturating_sub(hint.width() + 1);
             Line::from(vec![
                 Span::styled("─", dim),

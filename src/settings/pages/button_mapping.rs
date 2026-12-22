@@ -40,6 +40,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, awai
         } else {
             Style::default().fg(Color::White)
         };
+        super::hit_row(area, lines.len(), i, None);
         lines.push(Line::from(vec![
             Span::styled(format!("{}{:<24}", prefix, label), style),
             Span::styled(format!("  {}", display_value), style),

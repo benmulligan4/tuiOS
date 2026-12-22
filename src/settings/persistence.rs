@@ -78,7 +78,8 @@ pub fn default_settings() -> Value {
             "onscreen_keyboard_enabled": false
         },
         "task_manager": crate::task_manager::config::default_settings(),
-        "task_bar": crate::task_manager::bar_config::default_settings()
+        "task_bar": crate::task_manager::bar_config::default_settings(),
+        "touch": crate::touch::config::default_settings()
     })
 }
 

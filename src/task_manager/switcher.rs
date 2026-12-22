@@ -10,6 +10,7 @@ use ratatui::{
     Frame,
 };
 
+use crate::touch::hits;
 use crate::tuios::keybind;
 use crate::tuios::models::{FocusTarget, TuiosState};
 use crate::tuios::sessions::{Kind, SessionEvent, SessionId, Sessions};
@@ -130,7 +131,18 @@ fn activate(target: Target, state: &mut TuiosState, sessions: &Sessions) -> Vec<
     }
 }
 
-pub fn render(frame: &mut Frame, state: &TuiosState, _sessions: &Sessions) {
+/// Rebuild the list after one of its apps was closed, keeping the cursor where it was.
+pub fn reload(state: &mut TuiosState, sessions: &Sessions) {
+    let Some(old) = state.switcher.take() else { return };
+    open(state, sessions);
+    if let Some(sw) = state.switcher.as_mut() {
+        sw.cursor = old.cursor.min(sw.entries.len().saturating_sub(1));
+    }
+}
+
+const CLOSE: &str = "  ✕  ";
+
+pub fn render(frame: &mut Frame, area: Rect, state: &TuiosState) {
     let Some(sw) = &state.switcher else { return };
     let settings = crate::settings::persistence::load();
     let accent = crate::settings::pages::appearance::color_from_name(&crate::settings::persistence::get_str(
@@ -138,7 +150,6 @@ pub fn render(frame: &mut Frame, state: &TuiosState, _sessions: &Sessions) {
         "appearance.accent_color",
         "Cyan",
     ));
-    let area = frame.area();
     let width = 52u16.min(area.width);
     let height = (sw.entries.len() as u16 + 4).min(area.height);
     let rect = Rect {
@@ -147,6 +158,7 @@ pub fn render(frame: &mut Frame, state: &TuiosState, _sessions: &Sessions) {
         width,
         height,
     };
+    hits::dialog(area, rect);
     frame.render_widget(Clear, rect);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -159,6 +171,7 @@ pub fn render(frame: &mut Frame, state: &TuiosState, _sessions: &Sessions) {
 
     let visible = inner.height.saturating_sub(2) as usize;
     let scroll = sw.cursor.saturating_sub(visible.saturating_sub(1));
+    hits::scroll(rect, hits::Scroll::Switcher(hits::List { first: scroll, visible, total: sw.entries.len() }));
     let mut lines = Vec::new();
     for (i, e) in sw.entries.iter().enumerate().skip(scroll).take(visible) {
         let selected = i == sw.cursor;
@@ -173,7 +186,19 @@ pub fn render(frame: &mut Frame, state: &TuiosState, _sessions: &Sessions) {
             Style::default().fg(Color::White)
         };
         let detail_style = if selected { base } else { Style::default().fg(Color::DarkGray) };
-        let text_w = inner.width as usize;
+        let row = hits::line(inner, i - scroll);
+        hits::row(row, hits::Target::SwitcherRow(i));
+        // Touch has no other quick way to close an app
+        let close = match e.target {
+            Target::Session(id) if hits::active() => Some(id),
+            _ => None,
+        };
+        let close_w = if close.is_some() { CLOSE.chars().count() } else { 0 };
+        if let Some(id) = close {
+            let x = row.right().saturating_sub(close_w as u16);
+            hits::button(Rect { x, width: close_w as u16, ..row }, hits::Target::SwitcherClose(id));
+        }
+        let text_w = (inner.width as usize).saturating_sub(close_w);
         let detail = if e.detail.is_empty() { String::new() } else { format!("{} ", e.detail) };
         let label_w = text_w.saturating_sub(detail.chars().count() + 4);
         let label: String = e.label.chars().take(label_w).collect();
@@ -181,11 +206,12 @@ pub fn render(frame: &mut Frame, state: &TuiosState, _sessions: &Sessions) {
         lines.push(Line::from(vec![
             Span::styled(format!(" {} {}{}", icon, label, " ".repeat(pad)), base),
             Span::styled(format!(" {}", detail), detail_style),
+            Span::styled(if close.is_some() { CLOSE } else { "" }, Style::default().fg(Color::White).bg(Color::Indexed(52))),
         ]));
     }
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
-        "↑↓ choose · Enter switch · Esc close",
+        if hits::active() { "Tap an app to switch · ✕ quits it" } else { "↑↓ choose · Enter switch · Esc close" },
         Style::default().fg(Color::DarkGray),
     )));
     frame.render_widget(Paragraph::new(lines), inner);

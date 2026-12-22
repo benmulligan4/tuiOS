@@ -1,11 +1,12 @@
 /// tuiOS — main shell: event loop, custom navbar, and main container rendering.
 
+use std::collections::VecDeque;
 use std::io;
 use std::process::Command;
 use std::time::{Duration, Instant};
 
 use crossterm::{
-    event::{self, Event, KeyEventKind},
+    event::{self, Event, KeyEvent, KeyEventKind},
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -25,6 +26,7 @@ use super::models::{Action, FocusTarget, TuiosState};
 use super::process_manager;
 use super::registry;
 use super::sessions::{InternalApp, Kind as SessionKind, SessionEvent, SessionId, Sessions};
+use super::touch_input;
 
 use crate::applications::clock::ClockKeyResult;
 use crate::applications::notes::NotesKeyResult;
@@ -32,6 +34,7 @@ use crate::dashboards::{dashboard_1, dashboard_2};
 use crate::settings;
 use crate::settings::state::SettingsCategory;
 use crate::task_manager;
+use crate::touch::{self, hits};
 use crate::touchscreen;
 use crate::utilities::logging;
 use crate::app_store;
@@ -61,7 +64,7 @@ const NAV_HEADER_PREFIX: char = '#';
 
 const FAVOURITES_HEADING: &str = "★ Favourites";
 
-fn is_nav_header(action: &str) -> bool {
+pub(super) fn is_nav_header(action: &str) -> bool {
     action.starts_with(NAV_HEADER_PREFIX)
 }
 
@@ -76,7 +79,7 @@ fn action_key(action: &str) -> &str {
 
 /// The rows actually on screen: every heading, plus the apps under the expanded ones.
 /// In submenu mode the apps live in their own panel, so only headings are listed here.
-fn visible_children(
+pub(super) fn visible_children(
     children: &[(String, String)],
     collapsed: &std::collections::HashSet<String>,
     submenu_mode: bool,
@@ -95,7 +98,7 @@ fn visible_children(
 }
 
 /// The apps filed under one category heading.
-fn apps_in_category(children: &[(String, String)], category: &str) -> Vec<(String, String)> {
+pub(super) fn apps_in_category(children: &[(String, String)], category: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut inside = false;
     for entry in children {
@@ -109,9 +112,9 @@ fn apps_in_category(children: &[(String, String)], category: &str) -> Vec<(Strin
 }
 
 /// Everything the dropdowns need out of settings, read once per build/render/keypress.
-struct NavOptions {
+pub(super) struct NavOptions {
     group: bool,
-    submenu: bool,
+    pub(super) submenu: bool,
     counts: bool,
     wrap: bool,
     category_sort: String,
@@ -119,7 +122,7 @@ struct NavOptions {
     custom_order: Vec<String>,
 }
 
-fn nav_options() -> NavOptions {
+pub(super) fn nav_options() -> NavOptions {
     use crate::settings::pages::navbar as nb;
     let s = crate::settings::persistence::load();
     NavOptions {
@@ -138,7 +141,7 @@ fn nav_submenu_mode() -> bool {
     nav_options().submenu
 }
 
-fn close_nav_menus(state: &mut TuiosState) {
+pub(super) fn close_nav_menus(state: &mut TuiosState) {
     state.nav_expanded = false;
     state.dropdown_cursor = 0;
     state.nav_submenu = None;
@@ -330,6 +333,10 @@ fn builtin_fullscreen(state: &TuiosState) -> bool {
     if state.active_page.is_some() || state.nav_expanded || state.focus == FocusTarget::Navbar {
         return false;
     }
+    // Without a Tab key or the touch bar, the navbar is the only way out
+    if state.touch.cfg.on && !state.touch.cfg.bar {
+        return false;
+    }
     let key = state
         .active_app
         .clone()
@@ -383,7 +390,9 @@ fn menu_space(anchor: Rect, main: Rect, upward: bool) -> Rect {
     }
 }
 
-fn render_navbar(frame: &mut Frame, area: Rect, nav_items: &[NavItem], state: &TuiosState) {
+/// `header` is every row of the header: the stats line beside the navbar is not a target
+/// of its own, so it makes the navbar's items twice as tall to a finger.
+fn render_navbar(frame: &mut Frame, area: Rect, header: Rect, nav_items: &[NavItem], state: &TuiosState) {
     let focused = state.focus == FocusTarget::Navbar;
     let labels: Vec<String> = nav_items.iter().map(|i| i.label.clone()).collect();
 
@@ -413,6 +422,7 @@ fn render_navbar(frame: &mut Frame, area: Rect, nav_items: &[NavItem], state: &T
             Paragraph::new(Text::raw(format!("  {}  ", label))).style(style),
             cols[i],
         );
+        hits::button(Rect { y: header.y, height: header.height, ..cols[i] }, hits::Target::NavItem(i));
     }
 
     // Render clock in the rightmost column if enabled
@@ -455,6 +465,7 @@ fn render_menu_panel(
     collapsed: &std::collections::HashSet<String>,
     opts: &NavOptions,
     running: &RunningInfo,
+    submenu: bool,
 ) -> Rect {
     // ● marks apps/dashboards with a running session; the Task Manager row shows the count
     let suffix = |action: &str| -> String {
@@ -524,6 +535,10 @@ fn render_menu_panel(
     };
     let end = (scroll + visible).min(rows.len());
 
+    hits::area(rect, hits::Target::Nothing);
+    let list = hits::List { first: scroll, visible, total: rows.len() };
+    hits::scroll(rect, if submenu { hits::Scroll::SubMenu(list) } else { hits::Scroll::Menu(list) });
+
     let inner_rows = Layout::default()
         .direction(Direction::Vertical)
         .constraints(vec![Constraint::Length(1); end - scroll])
@@ -553,6 +568,8 @@ fn render_menu_panel(
                 Paragraph::new(Text::raw(text)).style(style),
                 inner_rows[row],
             );
+            let target = if submenu { hits::Target::SubMenuRow(i) } else { hits::Target::MenuRow(i) };
+            hits::row(inner_rows[row], target);
         }
     }
 
@@ -599,6 +616,7 @@ fn render_dropdown(
         .map(|cat| apps_in_category(children, cat))
         .filter(|apps| !apps.is_empty());
 
+    hits::overlay(area, hits::Target::CloseMenus);
     let main_rect = render_menu_panel(
         frame,
         area,
@@ -609,6 +627,7 @@ fn render_dropdown(
         &state.nav_collapsed,
         &opts,
         running,
+        false,
     );
 
     if let Some(apps) = submenu {
@@ -622,6 +641,7 @@ fn render_dropdown(
             &state.nav_collapsed,
             &opts,
             running,
+            true,
         );
     }
 }
@@ -686,6 +706,7 @@ fn render_logs_page(frame: &mut Frame, area: Rect, state: &TuiosState, border_st
     let visible_height = inner.height as usize;
     let max_offset = total.saturating_sub(visible_height);
     let offset = state.log_scroll.min(max_offset);
+    hits::scroll(area, hits::Scroll::Logs(max_offset));
     let start = max_offset.saturating_sub(offset);
     let end = (start + visible_height).min(total);
     let visible_lines = &lines[start..end];
@@ -801,6 +822,7 @@ fn render_main(
     };
     // New PTYs (including ones started in the background) open at the container's size
     sessions.container_size = (area.width.saturating_sub(2), area.height.saturating_sub(2));
+    hits::area(area, hits::Target::Main);
 
     if let Some(page) = &state.active_page.clone() {
         match page.as_str() {
@@ -818,6 +840,7 @@ fn render_main(
             _ => {}
         }
     } else if state.active_app.is_some() {
+        hits::scroll(area, hits::Scroll::App);
         if !sessions.render_foreground(frame, area, border_style) {
             if let Some(app_name) = &state.active_app {
                 render_app_log(frame, area, app_name, border_style);
@@ -1223,7 +1246,7 @@ fn show_dashboard(state: &mut TuiosState, name: &str) {
 }
 
 /// Put a session on screen; whatever was there carries on in the background.
-fn show_session(state: &mut TuiosState, sessions: &mut Sessions, id: SessionId) {
+pub(super) fn show_session(state: &mut TuiosState, sessions: &mut Sessions, id: SessionId) {
     let Some(s) = sessions.get(id) else { return };
     let (key, kind) = (s.key.clone(), s.kind);
     sessions.set_foreground(id);
@@ -1287,7 +1310,7 @@ fn close_foreground(state: &mut TuiosState, sessions: &mut Sessions) {
     state.active_app = None;
 }
 
-fn apply_session_events(state: &mut TuiosState, sessions: &mut Sessions, events: Vec<SessionEvent>) {
+pub(super) fn apply_session_events(state: &mut TuiosState, sessions: &mut Sessions, events: Vec<SessionEvent>) {
     for event in events {
         match event {
             SessionEvent::Toast(msg) => state.popup = Some((msg, Instant::now())),
@@ -1711,7 +1734,7 @@ fn enqueue_job(
 }
 
 /// Shown whenever the queue blocks something instead of silently swallowing the key.
-fn ui_lock_popup(state: &mut TuiosState) {
+pub(super) fn ui_lock_popup(state: &mut TuiosState) {
     state.popup = Some((
         "UI lock enabled — the install queue is still running. You can keep browsing \
          the App Store, but you cannot leave it or launch apps until the queue finishes."
@@ -3664,7 +3687,7 @@ fn run_foreground(cmd: &[String]) {
 
 /// Keys for an embedded app. Shift+PgUp / Shift+PgDn browse its scrollback; any other
 /// key returns to the live screen and goes to the app.
-fn forward_to_pty(
+pub(super) fn forward_to_pty(
     pty: &mut crate::dashboards::installed_runner::InstalledDashboard,
     key: crossterm::event::KeyEvent,
 ) {
@@ -3764,6 +3787,7 @@ fn run_app() -> bool {
     enable_raw_mode().expect("Failed to enable raw mode");
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen).expect("Failed to enter alternate screen");
+    state.touch.refresh(&mut stdout);
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).expect("Failed to create terminal");
 
@@ -3797,7 +3821,12 @@ fn run_app() -> bool {
     launch_startup_apps(&mut sessions, &apps_registry, &dashboards, &registered_apps);
 
     let mut last_page: Option<String> = None;
+    // Keys a tap stands for, and events read while looking for more of a swipe
+    let mut tapped_keys: VecDeque<KeyEvent> = VecDeque::new();
+    let mut pending_events: VecDeque<Event> = VecDeque::new();
     loop {
+        state.touch.refresh(terminal.backend_mut());
+
         // Confirmed in the "apps are still running" dialog
         if let Some(restart) = state.exit_now.take() {
             should_restart = restart;
@@ -3892,6 +3921,7 @@ fn run_app() -> bool {
         // An app asked to take over tuiOS's own terminal (no window system, or the
         // user's New Window preference). Background sessions keep running meanwhile.
         if let Some(cmd) = state.pending_foreground.take() {
+            state.touch.release(terminal.backend_mut());
             disable_raw_mode().ok();
             execute!(terminal.backend_mut(), LeaveAlternateScreen).ok();
             run_foreground(&cmd);
@@ -3951,8 +3981,11 @@ fn run_app() -> bool {
         }
 
         // Draw UI
+        let arrows = touch_input::needs_arrows(&state, &mut sessions);
         terminal
             .draw(|frame| {
+                hits::begin(state.touch.cfg.on);
+                let (touch_bar, area) = touch::bar::split(frame.area(), &state.touch.cfg, arrows);
                 let (navbar_bottom, border_type) = {
                     let s = crate::settings::persistence::load();
                     (
@@ -3966,7 +3999,6 @@ fn run_app() -> bool {
                 // Header: the navbar, plus (when the Task Manager bar is on) the stats line
                 // and the bar beside them. It sits at the top or bottom with the navbar.
                 let fullscreen = builtin_fullscreen(&state);
-                let area = frame.area();
                 let header_h = if fullscreen {
                     0
                 } else if bar_cfg.enabled {
@@ -3999,7 +4031,7 @@ fn run_app() -> bool {
                 // 2. Draw the header: navbar, stats line, Task Manager bar
                 let mut tile_rect = None;
                 if let Some(l) = &layout {
-                    render_navbar(frame, l.nav, &nav_items, &state);
+                    render_navbar(frame, l.nav, header, &nav_items, &state);
                     if let Some(stats) = l.stats {
                         task_manager::bar::render_stats(frame, stats, &bar_cfg);
                     }
@@ -4037,12 +4069,24 @@ fn run_app() -> bool {
                     }
                 }
 
+                // The way back when there is no touch bar to offer one
+                if state.touch.cfg.on
+                    && touch_bar.is_none()
+                    && !state.nav_expanded
+                    && (state.active_page.is_some() || state.active_app.is_some())
+                {
+                    touch::bar::render_back(frame, main_row);
+                }
+
                 // App switcher and the shutdown confirmation sit above everything else
                 if state.switcher.is_some() {
-                    task_manager::switcher::render(frame, &state, &sessions);
+                    task_manager::switcher::render(frame, area, &state);
                 }
                 if state.exit_confirm.is_some() {
-                    render_exit_confirm(frame, &state);
+                    render_exit_confirm(frame, area, &state);
+                }
+                if let Some(confirm) = &state.touch.confirm {
+                    touch::render_confirm(frame, area, confirm);
                 }
 
                 // 4. Draw popup notification if active
@@ -4050,7 +4094,6 @@ fn run_app() -> bool {
                     // Longer messages need longer on screen to be readable
                     let secs = 3 + (msg.chars().count() as u64 / 40).min(7);
                     if created.elapsed() < Duration::from_secs(secs) {
-                        let area = frame.area();
                         let max_width = area.width.saturating_sub(8).max(24);
                         let lines = app_store::page::wrap_text(msg, max_width.saturating_sub(4) as usize);
                         let text_width = lines
@@ -4061,8 +4104,8 @@ fn run_app() -> bool {
                         let popup_width = (text_width + 4).min(max_width);
                         let popup_height = (lines.len() as u16 + 2).min(area.height);
                         let popup_rect = Rect {
-                            x: area.width.saturating_sub(popup_width) / 2,
-                            y: area.height.saturating_sub(popup_height) / 2,
+                            x: area.x + area.width.saturating_sub(popup_width) / 2,
+                            y: area.y + area.height.saturating_sub(popup_height) / 2,
                             width: popup_width,
                             height: popup_height,
                         };
@@ -4071,6 +4114,7 @@ fn run_app() -> bool {
                             .map(|l| format!("  {}", l))
                             .collect::<Vec<_>>()
                             .join("\n");
+                        hits::overlay(popup_rect, hits::Target::DismissPopup);
                         frame.render_widget(Clear, popup_rect);
                         frame.render_widget(
                             Paragraph::new(Text::raw(body))
@@ -4086,13 +4130,13 @@ fn run_app() -> bool {
                     let title = format!("Run {} from:", app_name);
                     let width = (title.len() + 10).max(36) as u16;
                     let height = 6u16;
-                    let area = frame.area();
                     let popup_rect = Rect {
-                        x: area.width.saturating_sub(width) / 2,
-                        y: area.height.saturating_sub(height) / 2,
+                        x: area.x + area.width.saturating_sub(width) / 2,
+                        y: area.y + area.height.saturating_sub(height) / 2,
                         width: width.min(area.width),
                         height,
                     };
+                    hits::dialog(area, popup_rect);
                     frame.render_widget(Clear, popup_rect);
                     frame.render_widget(
                         Block::default()
@@ -4125,6 +4169,20 @@ fn run_app() -> bool {
                         )),
                     ];
                     frame.render_widget(Paragraph::new(lines), inner);
+                    for i in 0..2 {
+                        hits::row(hits::line(inner, i + 2), hits::Target::RunSource(i));
+                    }
+                }
+
+                // Drawn last, so Back and Home work whatever is open
+                if let Some(bar) = touch_bar {
+                    let s = crate::settings::persistence::load();
+                    let accent = settings::pages::appearance::color_from_name(&crate::settings::persistence::get_str(
+                        &s,
+                        "appearance.accent_color",
+                        "Cyan",
+                    ));
+                    touch::bar::render(frame, bar, &state.touch.cfg, arrows, accent, state.touch.pressed());
                 }
             })
             .expect("Failed to draw frame");
@@ -4137,21 +4195,51 @@ fn run_app() -> bool {
             }
         }
 
-        // Poll for events with timeout
-        if !event::poll(Duration::from_millis(100)).unwrap_or(false) {
+        // A tap comes back as the keys it stands for, handled just like typed ones
+        let key_event = match tapped_keys.pop_front() {
+            Some(key) => key,
+            None => {
+                let ev = match pending_events.pop_front() {
+                    Some(ev) => ev,
+                    // Poll for events with timeout
+                    None if event::poll(Duration::from_millis(100)).unwrap_or(false) => match event::read() {
+                        Ok(ev) => ev,
+                        Err(_) => continue,
+                    },
+                    None => continue,
+                };
+                match ev {
+                    // Only handle key press events (not release/repeat)
+                    Event::Key(key) if key.kind == KeyEventKind::Press => {
+                        state.touch.keyboard_opened();
+                        key
+                    }
+                    Event::Resize(..) => {
+                        state.touch.keyboard_opened();
+                        continue;
+                    }
+                    Event::Mouse(mouse) if state.touch.cfg.on => {
+                        let mut ctx = touch_input::Ctx {
+                            state: &mut state,
+                            sessions: &mut sessions,
+                            nav_items: &nav_items,
+                        };
+                        let more = || touch_input::next_mouse(&mut pending_events);
+                        tapped_keys.extend(touch_input::handle(mouse, more, &mut ctx));
+                        continue;
+                    }
+                    _ => continue,
+                }
+            }
+        };
+
+        // ---- Intercept: "Are you sure?" after a risky tap ----
+        if state.touch.confirm.is_some() {
+            let mut ctx =
+                touch_input::Ctx { state: &mut state, sessions: &mut sessions, nav_items: &nav_items };
+            tapped_keys.extend(touch_input::confirm_key(key_event, &mut ctx));
             continue;
         }
-
-        let ev = match event::read() {
-            Ok(ev) => ev,
-            Err(_) => continue,
-        };
-
-        // Only handle key press events (not release/repeat)
-        let key_event = match ev {
-            Event::Key(key) if key.kind == KeyEventKind::Press => key,
-            _ => continue,
-        };
 
         // ---- Intercept: "apps are still running" shutdown confirmation ----
         if let Some(confirm) = state.exit_confirm.as_mut() {
@@ -4932,6 +5020,7 @@ fn run_app() -> bool {
     drop(sessions);
 
     // Restore terminal
+    state.touch.release(terminal.backend_mut());
     disable_raw_mode().ok();
     execute!(terminal.backend_mut(), LeaveAlternateScreen).ok();
     drop(terminal);
@@ -4996,11 +5085,10 @@ fn launch_startup_apps(
 }
 
 /// "Quit them and shut down?" — shown when apps that die with tuiOS are still running.
-fn render_exit_confirm(frame: &mut Frame, state: &TuiosState) {
+fn render_exit_confirm(frame: &mut Frame, area: Rect, state: &TuiosState) {
     use ratatui::text::{Line, Span};
     let Some(confirm) = &state.exit_confirm else { return };
     let verb = if confirm.restart { "Restart" } else { "Shut Down" };
-    let area = frame.area();
     let width = 58u16.min(area.width);
     let shown: Vec<&String> = confirm.apps.iter().take(6).collect();
     let more = (confirm.apps.len() > shown.len()) as u16;
@@ -5012,6 +5100,7 @@ fn render_exit_confirm(frame: &mut Frame, state: &TuiosState) {
         width,
         height,
     };
+    hits::dialog(area, rect);
     frame.render_widget(Clear, rect);
     frame.render_widget(
         Block::default()
@@ -5052,10 +5141,12 @@ fn render_exit_confirm(frame: &mut Frame, state: &TuiosState) {
             Span::styled(format!(" {} ", text), Style::default().fg(Color::White))
         }
     };
-    lines.push(Line::from(vec![
+    let buttons = vec![
         button("Cancel".into(), confirm.cursor == 0),
         Span::raw("   "),
         button(format!("Quit All & {}", verb), confirm.cursor == 1),
-    ]));
+    ];
+    hits::spans(inner, lines.len(), &buttons, |i| (i != 1).then_some(hits::Target::ExitConfirm(i / 2)));
+    lines.push(Line::from(buttons));
     frame.render_widget(Paragraph::new(lines), inner);
 }

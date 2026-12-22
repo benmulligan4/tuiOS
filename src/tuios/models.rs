@@ -107,6 +107,8 @@ pub struct TuiosState {
     pub page_return: Option<u64>,
     /// Task Manager bar beside the navbar.
     pub task_bar: TaskBarState,
+    /// Touchscreen: settings, the gesture in progress, a risky tap waiting on an answer.
+    pub touch: crate::touch::TouchState,
 }
 
 impl TuiosState {
@@ -138,6 +140,7 @@ impl TuiosState {
             exit_now: None,
             page_return: None,
             task_bar: TaskBarState::default(),
+            touch: Default::default(),
         }
     }
 }

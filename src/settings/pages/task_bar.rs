@@ -166,7 +166,11 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, editing: bool, page:
             let swatch = if value == "Accent" { accent } else { crate::settings::pages::appearance::color_from_name(&value) };
             spans.push(Span::styled("  ■", Style::default().fg(swatch)));
         }
-        if active && editing && matches!(kind, Kind::Cycle { .. }) {
+        let changing = active && editing && matches!(kind, Kind::Cycle { .. });
+        // A colour swatch sits between the label and the arrows
+        let label_w = if matches!(row, Row::Colour(_)) { 29 } else { 26 };
+        super::hit_row(area, lines.len(), i, changing.then_some(label_w));
+        if changing {
             spans.push(Span::styled("  ◄ ", Style::default().fg(Color::Yellow)));
             spans.push(Span::styled(value, Style::default().fg(Color::White)));
             spans.push(Span::styled(" ►", Style::default().fg(Color::Yellow)));

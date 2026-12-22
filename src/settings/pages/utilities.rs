@@ -30,6 +30,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize) {
         } else {
             value_style
         };
+        super::hit_row(area, lines.len(), i, None);
         if value.is_empty() {
             lines.push(Line::from(Span::styled(format!("{}{}", prefix, label), style)));
         } else {

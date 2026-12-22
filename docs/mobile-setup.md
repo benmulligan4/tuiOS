@@ -18,8 +18,8 @@ like on a desktop.
 - About 3 GB of free storage for the Rust toolchain and the tuiOS build, plus more for
   App Store apps.
 - 4 GB or more of RAM is recommended for compiling.
-- A Bluetooth or USB keyboard is strongly recommended. tuiOS is keyboard-driven and has
-  no touch/tap support yet.
+- A keyboard is optional. tuiOS can be used by [touch](#touch), though a Bluetooth or USB
+  keyboard still helps for longer typing.
 
 ### Quick setup (one command)
 
@@ -114,12 +114,13 @@ echo "alias tuios='cd ~/tuios && ./target/release/tuios_rust'" >> ~/.bashrc
 
 With a hardware keyboard, everything works as it does on a desktop.
 
-Without one, turn on Termux's extra-keys row with the keys tuiOS needs: Esc, Tab, the
-arrows, and F12 for the task switcher. Create `~/.termux/termux.properties`:
+Without one, tuiOS works by [touch](#touch). Termux's extra-keys row is still useful: it
+adds Esc, Tab, the arrows, F12 for the task switcher, and a key that shows or hides
+Android's keyboard. Create `~/.termux/termux.properties`:
 
 ```properties
 extra-keys = [['ESC','TAB','CTRL','ALT','F12','UP','ENTER'], \
-              ['SHIFT','HOME','END','PGUP','LEFT','DOWN','RIGHT']]
+              ['SHIFT','HOME','END','KEYBOARD','LEFT','DOWN','RIGHT']]
 ```
 
 Then run `termux-reload-settings`. Termux also treats **Volume Down** as Ctrl, so
@@ -168,6 +169,32 @@ What to expect:
     `termux-wake-lock`.
   - Exclude Termux from battery optimisation.
 
+### Touch
+
+Touch is on by default on Android and on a Raspberry Pi. On other computers, turn it on in
+**Settings › Touchscreen**; it then works with a mouse too.
+
+- **Tap** anything on screen: the navbar, menus, lists, tabs and buttons. Tap beside a
+  menu or dialog to close it.
+- **Swipe** up or down to scroll.
+- **The touch bar** has Back, Home and Apps. Apps lists what is running, to switch to it or
+  quit it (✕). Home leaves apps running in the background.
+- **Arrow keys, OK and Space** appear on the bar for apps that can't be tapped. That
+  includes the built-in apps (Notes, Clock and so on) and any App Store app without mouse
+  support. Apps that do support a mouse receive your taps directly.
+- **Back** goes up one level. Inside an App Store app, it sends Esc.
+
+**Typing on Android:** while an app uses touch, Termux doesn't open the keyboard when you
+tap. Either tap **Keyboard** on the touch bar and then tap the screen, or use the
+`KEYBOARD` key in the extra-keys row.
+
+Settings › Touchscreen can turn touch or the bar off, move or resize the bar, make lists
+need a second tap to open, and change the scroll speed and direction. While touch is on,
+most terminals need Shift held down to select text with a mouse.
+
+If rows are too small to hit, make the text bigger (pinch in Termux, or Ctrl+Shift+`+` in
+most desktop terminals). About 100 columns by 30 rows suits a 7-inch 1024×600 screen.
+
 ### Updating
 
 Re-run the setup script (see [Quick setup](#quick-setup-one-command)), or update by hand:
@@ -185,6 +212,7 @@ cd ~/tuios && git pull && cargo build --release
 | `linker cc not found` or missing headers during an install | Run `pkg install clang binutils pkg-config`, plus whatever library the error names. |
 | The build is killed, or Termux closes during a compile | Use `cargo build --release -j 2` and close other apps. |
 | The Network tab says "Install the Termux:API add-on" or "Termux:API app not responding" | Install the Termux:API app *and* run `pkg install termux-api`. |
+| Taps do nothing | Check **Settings › Touchscreen › Touch** is `Auto` or `On`. The terminal must support mouse reporting; Termux and LXTerminal do. |
 | Box-drawing characters look broken | Put a monospace font with box-drawing glyphs at `~/.termux/font.ttf`, then run `termux-reload-settings`. |
 
 ---

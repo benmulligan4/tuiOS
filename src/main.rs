@@ -3,6 +3,7 @@
 
 mod tuios;
 mod settings;
+mod touch;
 mod touchscreen;
 mod dashboards;
 mod applications;

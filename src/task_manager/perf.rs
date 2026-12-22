@@ -9,6 +9,8 @@ use ratatui::{
     Frame,
 };
 
+use crate::touch::hits::{self, Target, TmTap};
+
 use super::graphs::{self, Series};
 use super::metrics::{self, Metrics};
 use super::state::{Focus, TaskManagerState};
@@ -87,6 +89,7 @@ pub fn render(frame: &mut Frame, area: Rect, tm: &TaskManagerState, accent: Colo
     let ctx = Ctx { m: &m, window: tm.window_secs(), line, accent, btype };
     if tm.perf_zoom {
         let panel = PANELS[tm.perf_cursor.min(PANELS.len() - 1)];
+        hits::area(body, Target::Tm(TmTap::Panel(tm.perf_cursor)));
         render_panel(frame, body, panel, &ctx, focused);
         return;
     }
@@ -109,6 +112,7 @@ pub fn render(frame: &mut Frame, area: Rect, tm: &TaskManagerState, accent: Colo
             .split(*row_rect);
         for (c, cell) in cells.iter().enumerate() {
             let i = r * cols + c;
+            hits::area(*cell, Target::Tm(TmTap::Panel(i)));
             render_panel(frame, *cell, PANELS[i], &ctx, focused && tm.perf_cursor == i);
         }
     }
@@ -386,6 +390,7 @@ fn render_compact(frame: &mut Frame, area: Rect, tm: &TaskManagerState, ctx: &Ct
         if rect.height == 0 {
             continue;
         }
+        hits::area(*rect, Target::Tm(TmTap::Panel(i)));
         let selected = focused && tm.perf_cursor == i;
         let (name, value, series, max): (&str, String, Vec<Series>, f64) = match panel {
             Panel::Cpu => (

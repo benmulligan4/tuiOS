@@ -104,6 +104,17 @@ impl InternalApp {
         }
     }
 
+    /// Closes this app's innermost view from anywhere in it. Only Notes, Clock and a Text
+    /// Editor being typed into use Esc for that; elsewhere Esc would leave tuiOS.
+    pub fn back_key(&self) -> crossterm::event::KeyCode {
+        use crossterm::event::KeyCode;
+        match self {
+            InternalApp::Notes(_) | InternalApp::Clock(_) => KeyCode::Esc,
+            InternalApp::TextEditor(app) if app.typing_mode => KeyCode::Esc,
+            _ => KeyCode::Backspace,
+        }
+    }
+
     /// Returns true if this app uses the OSK and has it active,
     /// meaning WASD should NOT be mapped to navigation.
     pub fn wants_raw_wasd(&self) -> bool {

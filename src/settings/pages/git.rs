@@ -71,6 +71,7 @@ pub fn render(
         } else {
             value_style
         };
+        super::hit_row(sections[0], lines.len(), i, None);
         lines.push(Line::from(Span::styled(format!("{}{}", prefix, label), style)));
     }
 
@@ -94,6 +95,7 @@ pub fn render(
         .title(terminal_title)
         .style(terminal_border_style);
     frame.render_widget(terminal_block, sections[1]);
+    crate::touch::hits::scroll(sections[1], crate::touch::hits::Scroll::SettingsOutput);
 
     let term_inner = sections[1].inner(Margin { horizontal: 1, vertical: 1 });
     let visible_height = term_inner.height as usize;

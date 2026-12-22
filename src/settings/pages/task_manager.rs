@@ -195,7 +195,9 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, editing: bool, alert
         } else {
             Style::default().fg(Color::White)
         };
-        if is_active && editing && matches!(kind, Kind::Cycle { .. }) {
+        let changing = is_active && editing && matches!(kind, Kind::Cycle { .. });
+        super::hit_row(area, lines.len(), i, changing.then_some(26));
+        if changing {
             lines.push(Line::from(vec![
                 Span::styled(format!("{}{:<26}", prefix, label), style),
                 Span::styled("  ◄ ", Style::default().fg(Color::Yellow)),

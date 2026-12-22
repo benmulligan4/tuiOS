@@ -134,12 +134,12 @@ EOF
     if grep -qE '^[[:space:]]*extra-keys[[:space:]]*=' "$props" 2>/dev/null; then
         warn "Keeping your existing extra-keys row in $props."
     else
-        say "Adding an extra-keys row (Esc, Tab, Ctrl, Alt, F12, arrows)"
+        say "Adding an extra-keys row (Esc, Tab, Ctrl, Alt, F12, arrows, keyboard)"
         cat >> "$props" <<'EOF'
 
 # Added by tuiOS x/android-setup.sh
 extra-keys = [['ESC','TAB','CTRL','ALT','F12','UP','ENTER'], \
-              ['SHIFT','HOME','END','PGUP','LEFT','DOWN','RIGHT']]
+              ['SHIFT','HOME','END','KEYBOARD','LEFT','DOWN','RIGHT']]
 EOF
         command -v termux-reload-settings >/dev/null && termux-reload-settings || true
     fi
