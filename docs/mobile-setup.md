@@ -188,18 +188,19 @@ Touch is on by default on Android and on a Raspberry Pi. On other computers, tur
 
 #### The Touchscreen page
 
-Tap **Touchscreen** in the navbar for a page with all of tuiOS on big tiles. Closing
-something you opened from it brings you back to it.
+Tap **Touchscreen** in the navbar for a page with all of tuiOS on big cards. Closing
+something you opened from it brings you back to it. Three tabs along the top switch screens:
 
-- **Apps** has a tile for every app. Tap the heading to pick a category. Swipe in any
-  direction, or tap **Prev** and **Next**, to turn the page. In Termux, swipe up and down:
-  it doesn't report sideways swipes.
+- **Apps** has a card for every app, with what it does. Categories are listed down the
+  side; on a narrow screen, tap **All apps ▾** to pick one. Swipe in any direction, or tap
+  **Previous** and **Next**, to turn the page. In Termux, swipe up and down: it doesn't
+  report sideways swipes. A green dot marks apps that are running, and ★ your favourites.
 - **Running** shows a live picture of each open app. Tap one to switch to it, or pause or
   quit it.
 - **System** has the App Store, Task Manager, Settings, Logs, your dashboards, Restart and
   Shut Down.
 - **Your favourites** stay along the bottom of all three.
-- **Edit** arranges the tiles. Tap a tile, then tap where it should go. You can also pin it
+- **Edit** arranges the cards. Tap a card, then tap where it should go. You can also pin it
   to your favourites or hide it. **Reset** undoes the moving and hiding.
 
 To use it as your home screen, go to **Settings › Touchscreen**, turn on **Start on

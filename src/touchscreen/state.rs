@@ -51,6 +51,8 @@ pub enum TsTap {
     /// Open or close the category picker.
     Picker,
     Filter(Filter),
+    /// All the favourites, from the dock.
+    Favourites,
     /// Start or finish arranging tiles.
     Edit,
     /// Arranging: pick this tile up, or put the one in hand here.
@@ -207,6 +209,10 @@ impl TouchscreenState {
                 self.show(Screen::Apps);
                 self.filter = filter;
             }
+            TsTap::Favourites => {
+                self.show(Screen::Apps);
+                self.filter = Filter::Favourites;
+            }
             TsTap::Edit => {
                 self.editing = !self.editing;
                 self.picked = None;
@@ -276,6 +282,13 @@ impl TouchscreenState {
         if !rect.is_empty() {
             hits::button(rect, Target::Ts(tap.clone()));
             self.controls.push((rect, tap));
+        }
+    }
+
+    /// Let the last control be tapped anywhere in `rect`, which is around it.
+    pub(super) fn enlarge_last(&mut self, rect: Rect) {
+        if let Some((_, tap)) = self.controls.pop() {
+            self.control(rect, tap);
         }
     }
 
@@ -401,7 +414,7 @@ mod tests {
     }
 
     #[test]
-    fn arrow_keys_go_straight_across_a_grid_and_reach_the_rail() {
+    fn arrow_keys_go_straight_across_a_grid_and_reach_the_side() {
         let open = |name: &str| TsTap::Open(name.into());
         let controls = vec![
             (Rect::new(0, 0, 14, 7), TsTap::Screen(Screen::Apps)),

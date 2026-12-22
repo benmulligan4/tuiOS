@@ -21,7 +21,7 @@ pub struct Tile {
     /// What a tap does, in the navbar's terms: "app:Notes", "page:settings", …
     pub action: String,
     pub label: String,
-    /// Second line on the System tiles.
+    /// What it is for, under the name.
     pub about: String,
     pub category: String,
     pub favourite: bool,
@@ -34,6 +34,25 @@ pub struct Library {
     pub system: Vec<Tile>,
     /// The favourites, in the order they were added.
     pub dock: Vec<Tile>,
+}
+
+/// A category's name, short enough for a card.
+pub fn category_name(category: &str) -> &str {
+    match category {
+        "Development Tools" => "Dev Tools",
+        "Networking and Internet" => "Networking",
+        "AI and Agents" => "AI & Agents",
+        "System Administration" => "System Admin",
+        "Music and Media" => "Music & Media",
+        "Productivity and Planning" => "Productivity",
+        "Files, Data, and Documents" => "Files & Data",
+        "Terminal Workflow" => "Terminal",
+        "Reading and Learning" => "Reading",
+        "Hardware and Embedded" => "Hardware",
+        "Science, Math, and Exploration" => "Science",
+        "Security and Identity" => "Security",
+        other => other,
+    }
 }
 
 type Registry = HashMap<String, Value>;
@@ -67,11 +86,12 @@ impl Library {
             .into_iter()
             .map(|(label, action)| {
                 let key = action_key(&action);
-                let category = registered.get(key).and_then(|m| m.get("category")).and_then(|v| v.as_str());
+                let field = |name: &str| registered.get(key)?.get(name)?.as_str().filter(|v| !v.is_empty());
+                let category = field("category").unwrap_or("Other");
                 Tile {
-                    category: category.unwrap_or("Other").to_string(),
+                    category: category.to_string(),
                     favourite: favourites.iter().any(|f| f == key),
-                    about: String::new(),
+                    about: field("description").unwrap_or(category_name(category)).to_string(),
                     hidden: false,
                     label,
                     action,
@@ -189,7 +209,7 @@ mod tests {
     fn library(settings: Value) -> Library {
         let row = |label: &str, action: &str| (label.to_string(), action.to_string());
         let registered = HashMap::from([
-            ("Notes".to_string(), json!({ "category": "tuiOS Apps" })),
+            ("Notes".to_string(), json!({ "category": "tuiOS Apps", "description": "Write things down." })),
             ("tetris".to_string(), json!({ "category": "Games" })),
         ]);
         Library::arrange(
@@ -218,6 +238,14 @@ mod tests {
         let lib = library(json!({ "app_store": { "favourites": ["zed", "uninstalled", "Notes"] } }));
         assert_eq!(actions(&lib.dock), ["app:zed", "app:Notes"]);
         assert!(!lib.apps[1].favourite && lib.apps[2].favourite);
+    }
+
+    #[test]
+    fn apps_without_a_description_show_their_category() {
+        let lib = library(json!({}));
+        let about = |action: &str| lib.find(action).unwrap().about.clone();
+        assert_eq!(about("app:Notes"), "Write things down.");
+        assert_eq!((about("app:tetris"), about("app:zed")), ("Games".into(), "Other".into()));
     }
 
     #[test]

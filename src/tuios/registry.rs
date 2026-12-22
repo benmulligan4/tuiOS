@@ -50,6 +50,7 @@ const BUILTIN_DESCRIPTIONS: &[(&str, &str)] = &[
     ("CharacterSet", "Browse and copy Unicode characters, box-drawing glyphs and symbols."),
     ("Clock", "Alarms, timers, a lap stopwatch, world clock with a day/night map, meeting planner and Pomodoro focus timer."),
     ("FileExplorer", "Navigate the filesystem, preview files and open them in the text editor."),
+    ("Notes", "Write and organise notes, with Markdown formatting and search."),
     ("TextEditor", "A lightweight editor for quick edits without leaving tuiOS."),
     ("Dashboard-1", "The default home screen — large clock, date and system greeting."),
     ("Dashboard-2", "Live CPU, memory, disk and network statistics at a glance."),

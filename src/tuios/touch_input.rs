@@ -881,7 +881,7 @@ fn tap_touchscreen(tap: TsTap, c: &mut Ctx) -> Vec<KeyEvent> {
             return risky(question, "Quit All", Risky::CloseAll, c);
         }
         TsTap::Reset => {
-            let question = "Put every tile back where it was, and show hidden ones?".to_string();
+            let question = "Put every card back where it was, and show hidden ones?".to_string();
             return risky(question, "Reset", Risky::ResetTiles, c);
         }
         TsTap::Pin => {
