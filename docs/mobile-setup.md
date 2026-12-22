@@ -26,7 +26,7 @@ like on a desktop.
 Install Termux (step 1 below), open it, and run:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/benmulligan4/TUIX/tuiOS/x/android-setup.sh | bash
+curl -fsSL https://raw.githubusercontent.com/benmulligan4/tuiOS/tuiOS/x/android-setup.sh | bash
 ```
 
 This does steps 2–5 for you. It installs the build tools, clones tuiOS into
@@ -86,7 +86,7 @@ Clone into Termux's home directory. Do **not** use shared storage (`/sdcard` or
 
 ```sh
 cd ~
-git clone https://github.com/benmulligan4/TUIX.git tuios
+git clone https://github.com/benmulligan4/tuiOS.git tuios
 cd tuios
 cargo build --release
 ```
