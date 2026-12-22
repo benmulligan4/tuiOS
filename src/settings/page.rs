@@ -12,7 +12,7 @@ use ratatui::{
 };
 
 use super::pages::{
-    about, appearance, audio, backup, boot, button_mapping, category_order, credits, developer, display, git, hotkeys,
+    about, appearance, audio, backup, boot, button_mapping, category_order, credits, developer, git, hotkeys,
     navbar, power, task_bar, task_manager, touchscreen, utilities, wifi_bluetooth,
 };
 use super::state::{SettingsCategory, SettingsState, SubPage};
@@ -153,7 +153,6 @@ pub fn render(frame: &mut Frame, area: Rect, border_style: Style, ss: &mut Setti
             wifi_bluetooth::render(frame, content_area, cursor, scroll)
         }
         SettingsCategory::Audio => audio::render(frame, content_area, cursor, scroll),
-        SettingsCategory::Display => display::render(frame, content_area, cursor, scroll, editing),
         SettingsCategory::Touchscreen => touchscreen::render(frame, content_area, cursor, editing),
         SettingsCategory::Appearance => appearance::render(frame, content_area, cursor, scroll, editing),
         SettingsCategory::NavigationBar => navbar::render(frame, content_area, cursor, scroll, editing),
@@ -189,7 +188,6 @@ pub fn is_edit_mode_item(ss: &SettingsState) -> bool {
     match ss.selected_category() {
         SettingsCategory::Appearance => appearance::is_edit_mode_item(cursor),
         SettingsCategory::NavigationBar => navbar::is_edit_mode_item(cursor),
-        SettingsCategory::Display => display::is_edit_mode_item(cursor),
         SettingsCategory::Touchscreen => touchscreen::is_edit_mode_item(cursor),
         SettingsCategory::Hotkeys => hotkeys::is_edit_mode_item(cursor),
         SettingsCategory::TaskManager => task_manager::is_edit_mode_item(cursor, false),
@@ -225,7 +223,6 @@ pub fn handle_setting_cycle(ss: &mut SettingsState, forward: bool) -> bool {
     match ss.selected_category() {
         SettingsCategory::Appearance => appearance::handle_cycle(cursor, forward),
         SettingsCategory::NavigationBar => return navbar::handle_cycle(cursor, forward),
-        SettingsCategory::Display => display::handle_cycle(cursor, forward),
         SettingsCategory::Touchscreen => touchscreen::handle_cycle(cursor, forward),
         SettingsCategory::Hotkeys => hotkeys::handle_cycle(cursor, forward),
         SettingsCategory::TaskManager => task_manager::handle_cycle(cursor, forward, false),
@@ -255,7 +252,6 @@ pub fn current_item_count(ss: &SettingsState) -> usize {
         SettingsCategory::About => about::item_count(),
         SettingsCategory::WifiBluetooth => wifi_bluetooth::item_count(),
         SettingsCategory::Audio => audio::item_count(),
-        SettingsCategory::Display => display::item_count(),
         SettingsCategory::Touchscreen => touchscreen::item_count(),
         SettingsCategory::Appearance => appearance::item_count(),
         SettingsCategory::NavigationBar => navbar::item_count(),
@@ -314,7 +310,6 @@ pub fn handle_right_pane_enter(ss: &mut SettingsState) -> SettingsAction {
         return SettingsAction::None;
     }
     match ss.selected_category() {
-        SettingsCategory::Display => { display::handle_enter(cursor); SettingsAction::None }
         SettingsCategory::Touchscreen => { touchscreen::handle_enter(cursor); SettingsAction::None }
         SettingsCategory::Appearance => {
             if appearance::is_boot_settings(cursor) {
