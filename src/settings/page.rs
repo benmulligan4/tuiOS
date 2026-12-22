@@ -12,8 +12,8 @@ use ratatui::{
 };
 
 use super::pages::{
-    about, appearance, audio, backup, boot, button_mapping, category_order, developer, display, git, hotkeys, navbar,
-    power, task_bar, task_manager, touchscreen, utilities, wifi_bluetooth,
+    about, appearance, audio, backup, boot, button_mapping, category_order, credits, developer, display, git, hotkeys,
+    navbar, power, task_bar, task_manager, touchscreen, utilities, wifi_bluetooth,
 };
 use super::state::{SettingsCategory, SettingsState, SubPage};
 use crate::touch::hits;
@@ -166,6 +166,7 @@ pub fn render(frame: &mut Frame, area: Rect, border_style: Style, ss: &mut Setti
         SettingsCategory::TaskManager => task_manager::render(frame, content_area, cursor, editing, false),
         SettingsCategory::BackupRestore => backup::render(frame, content_area, cursor, &ss.backup),
         SettingsCategory::Developer => developer::render(frame, content_area, cursor, ss),
+        SettingsCategory::Credits => credits::render(frame, content_area, cursor),
         SettingsCategory::Power => power::render(frame, content_area, cursor, scroll),
     }
 }
@@ -265,6 +266,7 @@ pub fn current_item_count(ss: &SettingsState) -> usize {
         SettingsCategory::TaskManager => task_manager::item_count(false),
         SettingsCategory::BackupRestore => backup::item_count(),
         SettingsCategory::Developer => developer::item_count(ss),
+        SettingsCategory::Credits => credits::item_count(),
         SettingsCategory::Power => power::item_count(),
     }
 }
@@ -362,6 +364,7 @@ pub fn handle_right_pane_enter(ss: &mut SettingsState) -> SettingsAction {
             None => SettingsAction::None,
         },
         SettingsCategory::Developer => developer::handle_enter(ss),
+        SettingsCategory::Credits => credits::handle_enter(cursor),
         _ => SettingsAction::None,
     }
 }

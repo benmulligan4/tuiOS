@@ -17,6 +17,7 @@ pub enum SettingsCategory {
     BackupRestore,
     Developer,
     Power,
+    Credits,
 }
 
 impl SettingsCategory {
@@ -36,6 +37,7 @@ impl SettingsCategory {
         SettingsCategory::BackupRestore,
         SettingsCategory::Developer,
         SettingsCategory::Power,
+        SettingsCategory::Credits,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -54,6 +56,7 @@ impl SettingsCategory {
             SettingsCategory::TaskManager => "Task Manager",
             SettingsCategory::BackupRestore => "Backup & Restore",
             SettingsCategory::Developer => "Developer",
+            SettingsCategory::Credits => "Credits",
             SettingsCategory::Power => "Power",
         }
     }

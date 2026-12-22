@@ -972,7 +972,7 @@ pub fn sync_installed_apps(registered: &HashMap<String, Value>) -> bool {
 
 /// Open a URL in the system browser.
 pub fn open_url(url: &str) -> bool {
-    logging::info(&format!("App Store: opening URL: {}", url));
+    logging::info(&format!("Opening URL: {}", url));
     let result = if cfg!(target_os = "windows") {
         Command::new("cmd").args(["/C", "start", "", url]).spawn()
     } else if cfg!(target_os = "macos") {
