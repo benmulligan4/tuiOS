@@ -73,7 +73,7 @@ fn header_count(action: &str) -> usize {
 }
 
 /// The app key out of an "app:name" / "dashboard:name" action string.
-fn action_key(action: &str) -> &str {
+pub(crate) fn action_key(action: &str) -> &str {
     action.split_once(':').map_or(action, |(_, key)| key)
 }
 
@@ -172,7 +172,7 @@ fn step_cursor(cursor: usize, len: usize, forward: bool, wrap: bool) -> usize {
 }
 
 /// Order the app rows by the user's chosen App Order.
-fn sort_app_children(items: &mut [(String, String)], mode: &str) {
+pub(crate) fn sort_app_children(items: &mut [(String, String)], mode: &str) {
     let by_label = |a: &(String, String), b: &(String, String)| {
         a.0.to_lowercase().cmp(&b.0.to_lowercase())
     };
@@ -230,41 +230,25 @@ fn group_children_by_category(
     out
 }
 
+/// (label, action) of everything in a registry that has not been switched off. A built-in
+/// the user has disabled in the App Store stays installed but is dropped from the menus.
+pub(crate) fn enabled_entries(entries: &std::collections::HashMap<String, Value>, prefix: &str) -> Vec<(String, String)> {
+    entries
+        .iter()
+        .filter(|(name, _)| !registry::is_builtin_store_key(name) || app_store::actions::get_builtin_enabled(name))
+        .map(|(name, meta)| {
+            let label = meta.get("label").and_then(|v| v.as_str()).unwrap_or(name);
+            (label.to_string(), format!("{}:{}", prefix, name))
+        })
+        .collect()
+}
+
 fn build_nav_items(
     dashboards: &std::collections::HashMap<String, Value>,
     apps_registry: &std::collections::HashMap<String, Value>,
 ) -> Vec<NavItem> {
-    // A built-in the user has disabled in the App Store stays installed but is
-    // dropped from the navbar.
-    let enabled = |name: &String| {
-        !registry::is_builtin_store_key(name) || app_store::actions::get_builtin_enabled(name)
-    };
-
-    let dash_children: Vec<(String, String)> = dashboards
-        .iter()
-        .filter(|(name, _)| enabled(name))
-        .map(|(name, meta)| {
-            let label = meta
-                .get("label")
-                .and_then(|v| v.as_str())
-                .unwrap_or(name)
-                .to_string();
-            (label, format!("dashboard:{}", name))
-        })
-        .collect();
-
-    let mut app_children: Vec<(String, String)> = apps_registry
-        .iter()
-        .filter(|(name, _)| enabled(name))
-        .map(|(name, meta)| {
-            let label = meta
-                .get("label")
-                .and_then(|v| v.as_str())
-                .unwrap_or(name)
-                .to_string();
-            (label, format!("app:{}", name))
-        })
-        .collect();
+    let dash_children = enabled_entries(dashboards, "dashboard");
+    let mut app_children = enabled_entries(apps_registry, "app");
 
     let opts = nav_options();
     sort_app_children(&mut app_children, &opts.app_sort);
@@ -827,7 +811,13 @@ fn render_main(
     if let Some(page) = &state.active_page.clone() {
         match page.as_str() {
             "settings" => settings::page::render(frame, area, border_style, &mut state.settings),
-            "touchscreen" => touchscreen::page::render(frame, area, border_style),
+            "touchscreen" => touchscreen::page::render(
+                frame,
+                area,
+                touchscreen::page::Look { border_style, border_type, accent: accent_color },
+                state,
+                sessions,
+            ),
             "system" | "taskmanager" => task_manager::page::render(
                 frame,
                 area,
@@ -1186,6 +1176,12 @@ fn execute_action(
         if page_name == "appstore" {
             state.needs_sync = true;
         }
+        if page_name == "touchscreen" {
+            state.touchscreen.go_home();
+            state.touchscreen.reload();
+        } else {
+            state.touchscreen.return_here |= state.active_page.as_deref() == Some("touchscreen");
+        }
         if matches!(page_name, "taskmanager" | "system") {
             state.task_manager.on_open(apps_registry, dashboards_registry);
         }
@@ -1242,6 +1238,7 @@ fn show_dashboard(state: &mut TuiosState, name: &str) {
     state.active_page = None;
     state.active_app = None;
     state.page_return = None;
+    state.touchscreen.return_here = false;
     state.focus = FocusTarget::Main;
 }
 
@@ -1252,6 +1249,7 @@ pub(super) fn show_session(state: &mut TuiosState, sessions: &mut Sessions, id: 
     sessions.set_foreground(id);
     match kind {
         SessionKind::App => {
+            state.touchscreen.return_here |= state.active_page.as_deref() == Some("touchscreen");
             state.active_app = Some(key);
             state.active_page = None;
             state.page_return = None;
@@ -1494,6 +1492,27 @@ fn handle_main_key(
     if matches!(state.active_page.as_deref(), Some("system") | Some("taskmanager")) {
         let events = task_manager::keys::handle_action(action, state, sessions);
         apply_session_events(state, sessions, events);
+        return MainResult::None;
+    }
+
+    if matches!(state.active_page.as_deref(), Some("touchscreen")) {
+        use touchscreen::state::Dir;
+        match action {
+            Action::Up => state.touchscreen.move_focus(Dir::Up),
+            Action::Down => state.touchscreen.move_focus(Dir::Down),
+            Action::Left => state.touchscreen.move_focus(Dir::Left),
+            Action::Right => state.touchscreen.move_focus(Dir::Right),
+            Action::Enter => touch_input::touchscreen_enter(state, sessions),
+            Action::Back => {
+                // There is nowhere further back when this page is what Home opens
+                let is_home = state.touch.cfg.on && state.touch.cfg.home_is_page;
+                if !state.touchscreen.close_layer() && !is_home {
+                    state.active_page = None;
+                    state.touchscreen.return_here = false;
+                }
+            }
+            _ => {}
+        }
         return MainResult::None;
     }
 
@@ -3809,6 +3828,10 @@ fn run_app() -> Exit {
     let mut stdout = io::stdout();
     execute!(stdout, EnterAlternateScreen).expect("Failed to enter alternate screen");
     state.touch.refresh(&mut stdout);
+    if state.touch.cfg.on && state.touch.cfg.open_on_start {
+        state.active_page = Some("touchscreen".to_string());
+        state.focus = FocusTarget::Main;
+    }
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend).expect("Failed to create terminal");
 
@@ -3892,6 +3915,12 @@ fn run_app() -> Exit {
                     show_session(&mut state, &mut sessions, id);
                 }
             }
+        }
+        // Likewise the Touchscreen page, for anything opened over it
+        if state.touchscreen.return_here && state.active_page.is_none() && state.active_app.is_none() {
+            state.touchscreen.return_here = false;
+            state.active_page = Some("touchscreen".to_string());
+            state.focus = FocusTarget::Main;
         }
         last_page = state.active_page.clone();
 
@@ -4038,6 +4067,9 @@ fn run_app() -> Exit {
         }
 
         // Draw UI
+        if matches!(state.active_page.as_deref(), Some("touchscreen")) {
+            state.touchscreen.refresh(&apps_registry, &dashboards, &registered_apps);
+        }
         let arrows = touch_input::needs_arrows(&state, &mut sessions);
         terminal
             .draw(|frame| {
@@ -5020,6 +5052,11 @@ fn run_app() -> Exit {
                 && task_manager::keys::close_overlay(&mut state)
             {
                 // Esc closed a Task Manager dialog instead of quitting
+                continue;
+            } else if state.focus == FocusTarget::Main
+                && matches!(state.active_page.as_deref(), Some("touchscreen"))
+                && state.touchscreen.close_layer()
+            {
                 continue;
             } else {
                 if request_exit(&mut state, &sessions, false) {

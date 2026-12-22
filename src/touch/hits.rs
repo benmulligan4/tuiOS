@@ -11,6 +11,7 @@ use ratatui::text::Span;
 use unicode_width::UnicodeWidthStr;
 
 use crate::task_manager::bar::TileKey;
+use crate::touchscreen::state::TsTap;
 use crate::tuios::sessions::SessionId;
 
 use super::bar::BarButton;
@@ -50,6 +51,8 @@ pub enum Target {
     ImportRow(usize),
     Store(StoreTap),
     Tm(TmTap),
+    /// The Touchscreen page.
+    Ts(TsTap),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -120,6 +123,8 @@ pub enum Scroll {
     TmStartup(List),
     TmInterfaces(List),
     TmViewer,
+    /// The Touchscreen page: a swipe any way turns its page.
+    TsPages,
 }
 
 /// The part of a list that is on screen.

@@ -107,12 +107,13 @@ pub fn handle_key(key: KeyEvent, state: &mut TuiosState, sessions: &mut Sessions
     Vec::new()
 }
 
-fn activate(target: Target, state: &mut TuiosState, sessions: &Sessions) -> Vec<SessionEvent> {
+pub(crate) fn activate(target: Target, state: &mut TuiosState, sessions: &Sessions) -> Vec<SessionEvent> {
     match target {
         Target::Home => {
             state.active_page = None;
             state.active_app = None;
             state.page_return = None;
+            state.touchscreen.return_here = false;
             state.focus = FocusTarget::Main;
             Vec::new()
         }

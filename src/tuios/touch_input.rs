@@ -20,13 +20,14 @@ use crate::touch::config::Arrows;
 use crate::touch::gesture::Gesture;
 use crate::touch::hits::{self, key, Hit, Scroll, StoreTap, Target, TmTap};
 use crate::touch::{Confirm, Risky};
+use crate::touchscreen::{self, state::TsTap};
 
 use super::app::{
-    apply_session_events, apps_in_category, close_nav_menus, forward_to_pty, is_nav_header, nav_options, show_session,
+    action_key, apply_session_events, apps_in_category, close_nav_menus, forward_to_pty, is_nav_header, nav_options, show_session,
     ui_lock_popup, visible_children, NavContent, NavItem,
 };
 use super::models::{FocusTarget, TuiosState};
-use super::sessions::Sessions;
+use super::sessions::{Phase, Sessions};
 
 /// Extra rows per notch of a real mouse wheel. Termux sends one step per row swiped.
 const WHEEL_ROWS: i32 = if cfg!(target_os = "android") { 1 } else { 3 };
@@ -67,6 +68,11 @@ pub(super) fn handle(first: MouseEvent, mut next: impl FnMut() -> Option<MouseEv
                 Some(Gesture::Scroll { x, y, rows, wheel }) => {
                     let rows = scaled(rows, wheel, c.state);
                     scrolled = Some((x, y, scrolled.map_or(0, |s| s.2) + rows));
+                }
+                Some(Gesture::Sideways { x, y, cols }) => {
+                    if hits::scroll_at(x, y) == Some(Scroll::TsPages) {
+                        c.state.touchscreen.flip((cols > 0) != c.state.touch.cfg.reversed);
+                    }
                 }
                 // The screen has to be redrawn before another tap can be matched to it
                 Some(Gesture::Tap { x, y }) => {
@@ -279,7 +285,8 @@ fn back(c: &mut Ctx) -> Vec<KeyEvent> {
     }
 }
 
-/// The home dashboard. Whatever was open keeps running in the background.
+/// The home dashboard, or the Touchscreen page if Home is set to that. Whatever was open
+/// keeps running in the background.
 fn home(state: &mut TuiosState) {
     if store_locked(state) {
         ui_lock_popup(state);
@@ -294,7 +301,8 @@ fn home(state: &mut TuiosState) {
     if state.active_page.as_deref() == Some("appstore") {
         state.app_store.reset_pane_sizes();
     }
-    state.active_page = None;
+    state.touchscreen.go_home();
+    state.active_page = state.touch.cfg.home_is_page.then(|| "touchscreen".to_string());
     state.active_app = None;
     state.page_return = None;
     state.focus = FocusTarget::Main;
@@ -348,6 +356,18 @@ fn run_risky(action: Risky, c: &mut Ctx) -> Vec<KeyEvent> {
             let events = c.sessions.close(id);
             apply_session_events(c.state, c.sessions, events);
             switcher::reload(c.state, c.sessions);
+        }
+        Risky::CloseAll => {
+            let ids: Vec<_> = c.sessions.iter().filter(|s| s.is_live() && !s.is_stopping()).map(|s| s.id).collect();
+            for id in ids {
+                let events = c.sessions.close(id);
+                apply_session_events(c.state, c.sessions, events);
+            }
+        }
+        Risky::ResetTiles => {
+            touchscreen::library::reset();
+            c.state.touchscreen.picked = None;
+            c.state.touchscreen.reload();
         }
         Risky::Session(action, id) => {
             close_menus(c.state);
@@ -478,6 +498,10 @@ fn tap(hit: Hit, c: &mut Ctx) -> Vec<KeyEvent> {
         | Target::ImportRow(_) => tap_settings(hit.target, one_tap, c),
         Target::Store(target) => tap_store(target, one_tap, c),
         Target::Tm(target) => tap_task_manager(target, one_tap, c),
+        Target::Ts(target) => {
+            c.state.touchscreen.touched();
+            tap_touchscreen(target, c)
+        }
     }
 }
 
@@ -820,6 +844,58 @@ fn tap_task_manager(target: TmTap, one_tap: bool, c: &mut Ctx) -> Vec<KeyEvent> 
     }
 }
 
+/// Enter on whatever the arrow keys are on.
+pub(super) fn touchscreen_enter(state: &mut TuiosState, sessions: &mut Sessions) {
+    if let Some(tap) = state.touchscreen.focus() {
+        tap_touchscreen(tap, &mut Ctx { state, sessions, nav_items: &[] });
+    }
+}
+
+fn tap_touchscreen(tap: TsTap, c: &mut Ctx) -> Vec<KeyEvent> {
+    close_menus(c.state);
+    c.state.focus = FocusTarget::Main;
+    let label = |c: &Ctx, id| c.sessions.get(id).map(|s| s.label.clone());
+    match tap {
+        TsTap::Open(action) | TsTap::Dock(action) => {
+            if matches!(action.as_str(), "system:shutdown" | "system:restart") {
+                return leave(&action, c);
+            }
+            c.state.pending_nav_action = Some(action);
+        }
+        TsTap::Show(id) => {
+            let events = switcher::activate(switcher::Target::Session(id), c.state, c.sessions);
+            apply_session_events(c.state, c.sessions, events);
+        }
+        TsTap::Pause(id) => {
+            let suspended = c.sessions.get(id).is_some_and(|s| s.phase == Phase::Suspended);
+            let action = if suspended { TmAction::Resume } else { TmAction::Suspend };
+            let events = task_manager::keys::run_action(action, id, c.state, c.sessions);
+            apply_session_events(c.state, c.sessions, events);
+        }
+        TsTap::Quit(id) => {
+            let Some(label) = label(c, id) else { return Vec::new() };
+            return risky(format!("Quit {}?", label), "Quit", Risky::Session(TmAction::Quit, id), c);
+        }
+        TsTap::QuitAll => {
+            let question = format!("Quit all {} running apps?", c.sessions.live_count());
+            return risky(question, "Quit All", Risky::CloseAll, c);
+        }
+        TsTap::Reset => {
+            let question = "Put every tile back where it was, and show hidden ones?".to_string();
+            return risky(question, "Reset", Risky::ResetTiles, c);
+        }
+        TsTap::Pin => {
+            if let Some(held) = &c.state.touchscreen.picked {
+                crate::app_store::actions::toggle_favourite(action_key(held));
+                c.state.touchscreen.reload();
+                c.state.needs_nav_rebuild = true;
+            }
+        }
+        tap => c.state.touchscreen.tap(tap),
+    }
+    Vec::new()
+}
+
 // ── Swipes ───────────────────────────────────────────────────────────────────
 
 /// Move whatever is under the finger by `rows` (positive = further down).
@@ -945,6 +1021,7 @@ fn scroll(x: u16, y: u16, rows: i32, c: &mut Ctx) {
                 pty.scroll_by(-by);
             }
         }
+        Scroll::TsPages => state.touchscreen.swipe(rows),
     }
 }
 

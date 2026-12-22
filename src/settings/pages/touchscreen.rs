@@ -22,7 +22,9 @@ enum Row {
     Confirm,
     Swipe,
     Speed,
+    OpenOnStart,
     Bar,
+    HomeButton,
     BarPosition,
     BarHeight,
     AppsButton,
@@ -33,7 +35,7 @@ enum Row {
 
 enum Kind {
     Cycle { key: &'static str, options: &'static [&'static str], default: &'static str },
-    Toggle { key: &'static str },
+    Toggle { key: &'static str, default: bool },
 }
 
 fn rows(settings: &Value) -> Vec<Row> {
@@ -41,9 +43,10 @@ fn rows(settings: &Value) -> Vec<Row> {
     if tc::has_soft_keyboard() {
         rows.push(Row::AutoKeyboard);
     }
+    rows.push(Row::OpenOnStart);
     rows.push(Row::Bar);
     if persistence::get_bool(settings, tc::KEY_BAR, true) {
-        rows.extend([Row::BarPosition, Row::BarHeight, Row::AppsButton, Row::Arrows]);
+        rows.extend([Row::HomeButton, Row::BarPosition, Row::BarHeight, Row::AppsButton, Row::Arrows]);
         if tc::has_soft_keyboard() {
             rows.push(Row::KeyboardButton);
         }
@@ -66,7 +69,7 @@ fn spec(row: Row) -> (&'static str, Kind, &'static str) {
         ),
         Row::Confirm => (
             "Confirm Risky Taps",
-            Kind::Toggle { key: tc::KEY_CONFIRM },
+            Kind::Toggle { key: tc::KEY_CONFIRM, default: true },
             "Ask before a tap quits an app, shuts down tuiOS or resets your settings.",
         ),
         Row::Swipe => (
@@ -79,10 +82,20 @@ fn spec(row: Row) -> (&'static str, Kind, &'static str) {
             Kind::Cycle { key: tc::KEY_SPEED, options: tc::SPEEDS, default: "Normal" },
             "How far lists and pages move for each swipe.",
         ),
+        Row::OpenOnStart => (
+            "Start on Touchscreen Page",
+            Kind::Toggle { key: tc::KEY_OPEN_ON_START, default: false },
+            "Open the Touchscreen page when tuiOS starts, instead of the dashboard.",
+        ),
         Row::Bar => (
             "Touch Bar",
-            Kind::Toggle { key: tc::KEY_BAR },
+            Kind::Toggle { key: tc::KEY_BAR, default: true },
             "Back, Home and Apps buttons. When off, pages show a small Back button at the top instead.",
+        ),
+        Row::HomeButton => (
+            "  Home Button",
+            cycle(tc::KEY_HOME_BUTTON, tc::HOME_BUTTONS),
+            "What Home opens. The Touchscreen page has every app on it, and the dashboards under System.",
         ),
         Row::BarPosition => (
             "  Position",
@@ -106,12 +119,12 @@ fn spec(row: Row) -> (&'static str, Kind, &'static str) {
         ),
         Row::KeyboardButton => (
             "  Keyboard Button",
-            Kind::Toggle { key: tc::KEY_KEYBOARD_BUTTON },
+            Kind::Toggle { key: tc::KEY_KEYBOARD_BUTTON, default: true },
             "Opens Android's keyboard: tap the button, then tap anywhere on the screen.",
         ),
         Row::AutoKeyboard => (
             "Keyboard for Text Fields",
-            Kind::Toggle { key: tc::KEY_AUTO_KEYBOARD },
+            Kind::Toggle { key: tc::KEY_AUTO_KEYBOARD, default: true },
             "After tapping a search box, a second tap opens Android's keyboard.",
         ),
     }
@@ -127,7 +140,7 @@ fn value(row: Row, s: &Value) -> String {
                 value
             }
         }
-        Kind::Toggle { key } => if persistence::get_bool(s, key, true) { "Enabled".into() } else { "Disabled".into() },
+        Kind::Toggle { key, default } => if persistence::get_bool(s, key, default) { "Enabled".into() } else { "Disabled".into() },
     }
 }
 
@@ -201,9 +214,9 @@ pub fn handle_cycle(cursor: usize, forward: bool) {
 pub fn handle_enter(cursor: usize) {
     let Some(row) = row_at(cursor) else { return };
     let (label, kind, _) = spec(row);
-    if let Kind::Toggle { key } = kind {
+    if let Kind::Toggle { key, default } = kind {
         let mut settings = persistence::load();
-        let on = !persistence::get_bool(&settings, key, true);
+        let on = !persistence::get_bool(&settings, key, default);
         persistence::set(&mut settings, key, Value::Bool(on));
         persistence::save(&settings);
         crate::utilities::logging::settings(&format!(

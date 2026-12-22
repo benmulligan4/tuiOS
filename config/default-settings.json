@@ -111,6 +111,12 @@
     "apps_button": "Running Apps",
     "arrow_keys": "When Needed",
     "keyboard_button": true,
-    "auto_keyboard": true
+    "auto_keyboard": true,
+    "home_button": "Dashboard",
+    "open_on_start": false
+  },
+  "touch_page": {
+    "order": [],
+    "hidden": []
   }
 }

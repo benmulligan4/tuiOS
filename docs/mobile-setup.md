@@ -186,6 +186,27 @@ Touch is on by default on Android and on a Raspberry Pi. On other computers, tur
   support. Apps that do support a mouse receive your taps directly.
 - **Back** goes up one level. Inside an App Store app, it sends Esc.
 
+#### The Touchscreen page
+
+Tap **Touchscreen** in the navbar for a page with all of tuiOS on big tiles. Closing
+something you opened from it brings you back to it.
+
+- **Apps** has a tile for every app. Tap the heading to pick a category. Swipe in any
+  direction, or tap **Prev** and **Next**, to turn the page. In Termux, swipe up and down:
+  it doesn't report sideways swipes.
+- **Running** shows a live picture of each open app. Tap one to switch to it, or pause or
+  quit it.
+- **System** has the App Store, Task Manager, Settings, Logs, your dashboards, Restart and
+  Shut Down.
+- **Your favourites** stay along the bottom of all three.
+- **Edit** arranges the tiles. Tap a tile, then tap where it should go. You can also pin it
+  to your favourites or hide it. **Reset** undoes the moving and hiding.
+
+To use it as your home screen, go to **Settings › Touchscreen**, turn on **Start on
+Touchscreen Page** and set **Home Button** to `Touchscreen`.
+
+It works with a keyboard too: arrow keys to move, Enter to open, Q to go back.
+
 **Typing on Android:** while an app uses touch, Termux doesn't open the keyboard when you
 tap. Either tap **Keyboard** on the touch bar and then tap the screen, or use the
 `KEYBOARD` key in the extra-keys row.

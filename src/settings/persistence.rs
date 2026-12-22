@@ -109,7 +109,8 @@ pub fn factory_settings() -> Value {
         },
         "task_manager": crate::task_manager::config::default_settings(),
         "task_bar": crate::task_manager::bar_config::default_settings(),
-        "touch": crate::touch::config::default_settings()
+        "touch": crate::touch::config::default_settings(),
+        "touch_page": crate::touchscreen::library::default_settings()
     })
 }
 

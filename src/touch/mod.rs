@@ -43,7 +43,10 @@ pub enum Risky {
     /// A navbar action, such as "system:shutdown".
     Nav(String),
     Close(SessionId),
+    CloseAll,
     Session(TmAction, SessionId),
+    /// Put the Touchscreen page back to its original layout.
+    ResetTiles,
 }
 
 #[derive(Debug, Clone)]

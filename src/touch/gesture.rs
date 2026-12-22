@@ -10,6 +10,8 @@ use crossterm::event::{MouseButton, MouseEvent, MouseEventKind};
 const SWIPE_ROWS: u16 = 2;
 /// Columns it may wander sideways and still be a tap (cells are about twice as tall as wide).
 const TAP_COLS: u16 = 4;
+/// Columns it must travel for a sideways swipe.
+const SIDEWAYS_COLS: u16 = 8;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gesture {
@@ -17,6 +19,9 @@ pub enum Gesture {
     /// `rows` > 0 moves further down the content. `wheel` steps came from a wheel (or
     /// Termux), not from a finger being followed.
     Scroll { x: u16, y: u16, rows: i32, wheel: bool },
+    /// A sideways swipe, once the finger is lifted. `cols` > 0 moves further along the
+    /// content. Termux does not report these.
+    Sideways { x: u16, y: u16, cols: i32 },
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -60,7 +65,11 @@ impl Recogniser {
                     || p.strayed
                     || p.y.abs_diff(y) >= SWIPE_ROWS
                     || p.x.abs_diff(x) > TAP_COLS;
-                (!moved).then_some(Gesture::Tap { x: p.x, y: p.y })
+                if !moved {
+                    return Some(Gesture::Tap { x: p.x, y: p.y });
+                }
+                let across = p.x.abs_diff(x) >= SIDEWAYS_COLS && !p.swiping && p.y.abs_diff(y) * 2 < p.x.abs_diff(x);
+                across.then_some(Gesture::Sideways { x: p.x, y: p.y, cols: p.x as i32 - x as i32 })
             }
             MouseEventKind::ScrollUp => Some(Gesture::Scroll { x, y, rows: -1, wheel: true }),
             MouseEventKind::ScrollDown => Some(Gesture::Scroll { x, y, rows: 1, wheel: true }),
@@ -102,9 +111,16 @@ mod tests {
     }
 
     #[test]
-    fn sideways_movement_and_stray_releases_do_nothing() {
+    fn a_sideways_swipe_is_reported_once_and_never_taps() {
+        let left = Gesture::Sideways { x: 30, y: 5, cols: 20 };
+        assert_eq!(run(&[(DOWN, 30, 5), (DRAG, 20, 5), (DRAG, 10, 6), (UP, 10, 6)]), [left]);
+        assert_eq!(run(&[(DOWN, 30, 5), (UP, 10, 5)]), [left], "a terminal that leaves out drags");
+    }
+
+    #[test]
+    fn small_sideways_movement_and_stray_releases_do_nothing() {
         assert_eq!(run(&[(DOWN, 10, 5), (DRAG, 20, 5), (DRAG, 10, 5), (UP, 10, 5)]), []);
-        assert_eq!(run(&[(DOWN, 10, 5), (UP, 30, 5)]), []);
+        assert_eq!(run(&[(DOWN, 10, 5), (UP, 16, 5)]), []);
         assert_eq!(run(&[(DRAG, 10, 5), (UP, 10, 5)]), []);
     }
 

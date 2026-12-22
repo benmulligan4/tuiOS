@@ -19,6 +19,8 @@ pub const KEY_APPS_BUTTON: &str = "touch.apps_button";
 pub const KEY_ARROWS: &str = "touch.arrow_keys";
 pub const KEY_KEYBOARD_BUTTON: &str = "touch.keyboard_button";
 pub const KEY_AUTO_KEYBOARD: &str = "touch.auto_keyboard";
+pub const KEY_HOME_BUTTON: &str = "touch.home_button";
+pub const KEY_OPEN_ON_START: &str = "touch.open_on_start";
 
 pub const MODES: &[&str] = &["Auto", "On", "Off"];
 pub const TAPS: &[&str] = &["One Tap Opens", "Select First"];
@@ -28,6 +30,7 @@ pub const BAR_POSITIONS: &[&str] = &["Bottom", "Top"];
 pub const BAR_HEIGHTS: &[&str] = &["Auto", "1 row", "2 rows", "3 rows"];
 pub const APPS_BUTTONS: &[&str] = &["Running Apps", "Apps Menu"];
 pub const ARROWS: &[&str] = &["When Needed", "Always", "Never"];
+pub const HOME_BUTTONS: &[&str] = &["Dashboard", "Touchscreen"];
 
 pub fn default_settings() -> Value {
     json!({
@@ -42,7 +45,9 @@ pub fn default_settings() -> Value {
         "apps_button": "Running Apps",
         "arrow_keys": "When Needed",
         "keyboard_button": true,
-        "auto_keyboard": true
+        "auto_keyboard": true,
+        "home_button": "Dashboard",
+        "open_on_start": false
     })
 }
 
@@ -69,6 +74,10 @@ pub struct Config {
     pub arrows: Arrows,
     pub keyboard_button: bool,
     pub auto_keyboard: bool,
+    /// Home opens the Touchscreen page instead of the dashboard.
+    pub home_is_page: bool,
+    /// Start tuiOS on the Touchscreen page.
+    pub open_on_start: bool,
 }
 
 impl Default for Config {
@@ -128,6 +137,8 @@ pub fn from_settings(s: &Value) -> Config {
         },
         keyboard_button: has_soft_keyboard() && persistence::get_bool(s, KEY_KEYBOARD_BUTTON, true),
         auto_keyboard: has_soft_keyboard() && persistence::get_bool(s, KEY_AUTO_KEYBOARD, true),
+        home_is_page: pick(KEY_HOME_BUTTON, HOME_BUTTONS) == "Touchscreen",
+        open_on_start: persistence::get_bool(s, KEY_OPEN_ON_START, false),
     }
 }
 
