@@ -70,7 +70,7 @@ fn row_label(row: Row) -> &'static str {
     }
 }
 
-fn row_style(selected: bool) -> Style {
+pub(super) fn row_style(selected: bool) -> Style {
     if selected {
         Style::default().fg(Color::Black).bg(Color::Cyan)
     } else {
@@ -78,7 +78,7 @@ fn row_style(selected: bool) -> Style {
     }
 }
 
-fn dim() -> Style {
+pub(super) fn dim() -> Style {
     Style::default().fg(Color::DarkGray)
 }
 
@@ -121,7 +121,8 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) {
     frame.render_widget(Paragraph::new(lines), area);
 
     if let Some(Dialog::Label { text }) = &ui.dialog {
-        render_label(frame, area, text, &ui.osk);
+        let words = TextPrompt { title: " Export Settings ", label: "Label (optional):", action: "Export" };
+        render_text_prompt(frame, area, words, text, &ui.osk);
     }
 }
 
@@ -225,7 +226,7 @@ pub fn render_list(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) 
     }
 }
 
-fn buttons(labels: &[&str], cursor: usize) -> Line<'static> {
+pub(super) fn buttons(labels: &[&str], cursor: usize) -> Line<'static> {
     let mut spans = Vec::new();
     for (i, label) in labels.iter().enumerate() {
         let style = if i == cursor {
@@ -240,12 +241,12 @@ fn buttons(labels: &[&str], cursor: usize) -> Line<'static> {
 }
 
 /// Make the labels of a `buttons` line tappable.
-fn hit_buttons(area: Rect, line: usize, row: &Line) {
+pub(super) fn hit_buttons(area: Rect, line: usize, row: &Line) {
     hits::spans(area, line, &row.spans, |i| (i % 2 == 0).then_some(Target::SettingsDialog(i / 2)));
 }
 
 /// A centred box over `area`, sized to its content. Returns the area inside it.
-fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u16, colour: Color) -> Rect {
+pub(super) fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u16, colour: Color) -> Rect {
     let width = width.min(area.width);
     let height = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect {
@@ -267,7 +268,16 @@ fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u1
     inner
 }
 
-fn render_label(frame: &mut Frame, area: Rect, text: &str, osk: &OnScreenKeyboard) {
+pub(super) struct TextPrompt<'a> {
+    pub title: &'a str,
+    pub label: &'a str,
+    /// What Enter does; also the button's label.
+    pub action: &'a str,
+}
+
+/// A one-line text box, with the on-screen keyboard under it when that is on.
+pub(super) fn render_text_prompt(frame: &mut Frame, area: Rect, words: TextPrompt, text: &str, osk: &OnScreenKeyboard) {
+    let TextPrompt { title, label, action } = words;
     let (top, osk_area) = if osk.visible {
         let rows = Layout::default()
             .direction(Direction::Vertical)
@@ -278,12 +288,12 @@ fn render_label(frame: &mut Frame, area: Rect, text: &str, osk: &OnScreenKeyboar
         (area, None)
     };
     let hint = if osk.visible {
-        "Arrows pick a key · Enter on ↵ to export · q cancel"
+        format!("Arrows pick a key · Enter on ↵ to {} · q cancel", action.to_lowercase())
     } else {
-        "Type a label · Enter export · Esc cancel"
+        format!("Enter {} · Esc cancel", action.to_lowercase())
     };
     let mut lines = vec![
-        Line::from(Span::styled("Label (optional):", Style::default().fg(Color::White))),
+        Line::from(Span::styled(label.to_string(), Style::default().fg(Color::White))),
         Line::from(vec![
             Span::styled(text.to_string(), Style::default().fg(Color::Yellow)),
             Span::styled("▏", Style::default().fg(Color::Yellow)),
@@ -292,12 +302,12 @@ fn render_label(frame: &mut Frame, area: Rect, text: &str, osk: &OnScreenKeyboar
         Line::from(Span::styled(hint, dim())),
     ];
     if !hits::active() {
-        popup(frame, top, " Export Settings ", lines, 60, Color::Cyan);
+        popup(frame, top, title, lines, 60, Color::Cyan);
     } else {
         let last = lines.len() - 1;
-        lines[last] = buttons(&["Export", "Cancel"], 0);
+        lines[last] = buttons(&[action, "Cancel"], 0);
         let row = lines[last].clone();
-        let inner = popup(frame, top, " Export Settings ", lines, 60, Color::Cyan);
+        let inner = popup(frame, top, title, lines, 60, Color::Cyan);
         hit_buttons(inner, last, &row);
         if crate::touch::config::has_soft_keyboard() {
             hits::button(hits::line(inner, 1), Target::Bar(crate::touch::bar::BarButton::Keyboard));

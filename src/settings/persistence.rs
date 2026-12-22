@@ -26,8 +26,38 @@ fn settings_path() -> PathBuf {
     path
 }
 
-/// A fresh settings.json (first run and Restore Defaults).
+/// The defaults everyone gets, kept in git. Saved from Settings › Developer.
+pub fn defaults_path() -> PathBuf {
+    std::env::current_dir().unwrap_or_default().join("config").join("default-settings.json")
+}
+
+/// A fresh settings.json (first run and Restore Defaults): default-settings.json, with
+/// anything it lacks filled in from the code.
 pub fn default_settings() -> Value {
+    let mut out = factory_settings();
+    if let Ok(text) = fs::read_to_string(defaults_path()) {
+        match serde_json::from_str::<Value>(&text) {
+            Ok(saved) if saved.is_object() => merge(&mut out, saved),
+            _ => crate::utilities::logging::error("config/default-settings.json is damaged; using the factory defaults"),
+        }
+    }
+    out
+}
+
+/// Lay `over` on top of `base`, object by object.
+fn merge(base: &mut Value, over: Value) {
+    match (base, over) {
+        (Value::Object(base), Value::Object(over)) => {
+            for (key, value) in over {
+                merge(base.entry(key).or_insert(Value::Null), value);
+            }
+        }
+        (base, over) => *base = over,
+    }
+}
+
+/// The defaults built into the code.
+pub fn factory_settings() -> Value {
     serde_json::json!({
         "default_dashboard": "Dashboard-1",
         "theme": "default",
@@ -167,5 +197,24 @@ pub fn load_app_names() -> Vec<String> {
             map.keys().cloned().collect()
         }
         Err(_) => vec![],
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn saved_defaults_win_and_the_code_fills_the_gaps() {
+        let mut base = json!({ "a": { "x": 1, "y": 2 }, "list": [1, 2] });
+        merge(&mut base, json!({ "a": { "x": 9, "new": true }, "list": [] }));
+        assert_eq!(base, json!({ "a": { "x": 9, "y": 2, "new": true }, "list": [] }));
+    }
+
+    #[test]
+    fn the_shipped_defaults_file_is_valid() {
+        let text = fs::read_to_string(defaults_path()).unwrap();
+        assert!(serde_json::from_str::<Value>(&text).unwrap().is_object());
     }
 }

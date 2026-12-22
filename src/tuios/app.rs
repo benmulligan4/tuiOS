@@ -36,7 +36,7 @@ use crate::settings::state::SettingsCategory;
 use crate::task_manager;
 use crate::touch::{self, hits};
 use crate::touchscreen;
-use crate::utilities::logging;
+use crate::utilities::{crash, logging};
 use crate::app_store;
 use crate::app_store::readme_manager::{ReadmeOrigin, ReadmeView};
 
@@ -1361,6 +1361,24 @@ fn request_exit(state: &mut TuiosState, sessions: &Sessions, restart: bool) -> b
 // Main container key handling
 // ---------------------------------------------------------------------------
 
+/// Carry out what a settings page asked for.
+fn apply_settings_action(state: &mut TuiosState, action: settings::page::SettingsAction) -> MainResult {
+    use settings::page::SettingsAction;
+    match action {
+        SettingsAction::Quit => return MainResult::Quit,
+        SettingsAction::Restart => return MainResult::Restart,
+        SettingsAction::ShowPopup(msg) => state.popup = Some((msg, Instant::now())),
+        SettingsAction::RebuildNav => state.needs_nav_rebuild = true,
+        SettingsAction::Reload(msg) => {
+            state.popup = Some((msg, Instant::now()));
+            state.needs_app_reload = true;
+        }
+        SettingsAction::ReloadApps => state.needs_app_reload = true,
+        SettingsAction::None => {}
+    }
+    MainResult::None
+}
+
 enum MainResult {
     None,
     Quit,
@@ -1536,12 +1554,10 @@ fn handle_main_key(
 
         // Key capture mode is now handled at the raw event level
 
-        // Backup & Restore dialogs (export label, import preview, confirmations)
-        if ss.in_right_pane && ss.backup.dialog.is_some() {
-            if let Some(msg) = settings::pages::backup::handle_dialog(action, ss) {
-                state.popup = Some((msg, Instant::now()));
-            }
-            return MainResult::None;
+        // Backup & Restore and Developer dialogs
+        if ss.in_right_pane && ss.dialog_open() {
+            let result = settings::page::handle_dialog(action, ss);
+            return apply_settings_action(state, result);
         }
 
         if ss.in_right_pane {
@@ -1606,21 +1622,8 @@ fn handle_main_key(
                         // Enter edit mode to show ◄ ► arrows
                         ss.editing_setting = true;
                     } else {
-                        match settings::page::handle_right_pane_enter(ss) {
-                            settings::page::SettingsAction::Quit => return MainResult::Quit,
-                            settings::page::SettingsAction::Restart => return MainResult::Restart,
-                            settings::page::SettingsAction::ShowPopup(msg) => {
-                                state.popup = Some((msg, Instant::now()));
-                            }
-                            settings::page::SettingsAction::RebuildNav => {
-                                state.needs_nav_rebuild = true;
-                            }
-                            settings::page::SettingsAction::Reload(msg) => {
-                                state.popup = Some((msg, Instant::now()));
-                                state.needs_nav_rebuild = true;
-                            }
-                            settings::page::SettingsAction::None => {}
-                        }
+                        let result = settings::page::handle_right_pane_enter(ss);
+                        return apply_settings_action(state, result);
                     }
                 }
                 Action::Back => {
@@ -3710,17 +3713,31 @@ pub(super) fn forward_to_pty(
 // Entry point
 // ---------------------------------------------------------------------------
 
+enum Exit {
+    Quit,
+    Restart,
+    /// Hand over to a newly built program.
+    Relaunch(std::path::PathBuf),
+}
+
 pub fn main() {
+    crash::install();
+    settings::branches::remember_running();
+    settings::branches::clear_parked_exes();
     loop {
-        let should_restart = run_app();
-        if !should_restart {
-            break;
+        match run_app() {
+            Exit::Quit => break,
+            Exit::Restart => {}
+            Exit::Relaunch(program) => {
+                let error = settings::branches::relaunch(&program);
+                logging::error(&format!("Could not start {}: {}", program.display(), error));
+            }
         }
     }
 }
 
-/// Run the tuiOS app. Returns `true` if the user requested a restart.
-fn run_app() -> bool {
+/// Run the tuiOS app until the user shuts it down or restarts it.
+fn run_app() -> Exit {
     std::fs::create_dir_all("logs").ok();
 
     logging::init();
@@ -3743,6 +3760,10 @@ fn run_app() -> bool {
         .to_string();
 
     let mut state = TuiosState::new(default_dashboard.clone());
+    if crash::take_unseen() && settings::developer::enabled() {
+        let msg = "tuiOS crashed last time. See Settings › Developer › Crash Reports.";
+        state.popup = Some((msg.to_string(), Instant::now()));
+    }
 
     // Initialize app store: compute install statuses and app list
     state.app_store.install_statuses = app_store::actions::refresh_all_statuses(&registered_apps);
@@ -3899,7 +3920,7 @@ fn run_app() -> bool {
                         state.pending_nav_action = Some("page:appstore".to_string());
                     }
                     state.settings.backup.refresh();
-                    state.needs_nav_rebuild = true;
+                    state.needs_app_reload = true;
                     let mut msg = format!("Imported {} setting{}", done.settings, if done.settings == 1 { "" } else { "s" });
                     if queued > 0 {
                         msg.push_str(&format!(" and queued {} app{} to install", queued, if queued == 1 { "" } else { "s" }));
@@ -3909,6 +3930,42 @@ fn run_app() -> bool {
                 }
                 Err(e) => state.popup = Some((e, Instant::now())),
             }
+        }
+
+        settings::pages::developer::finish_check(&mut state.settings);
+
+        // A branch switch or update from Settings › Developer has finished
+        if let Some(outcome) = state.settings.dev.poll() {
+            let watching = state.active_app.is_none()
+                && matches!(state.active_page.as_deref(), Some("settings"))
+                && matches!(state.settings.selected_category(), SettingsCategory::Developer)
+                && !state.app_store.queue.is_active();
+            let (message, restart) = settings::pages::developer::finish(&mut state.settings, outcome, watching);
+            if let Some(msg) = message {
+                state.popup = Some((msg, Instant::now()));
+            }
+            if restart && request_exit(&mut state, &sessions, true) {
+                should_restart = true;
+                break;
+            }
+        }
+
+        // An app was renamed, approved or unapproved
+        if state.needs_app_reload {
+            state.needs_app_reload = false;
+            for (old, new) in [(&apps_registry, registry::load_apps()), (&dashboards, registry::load_dashboards())] {
+                for (key, meta) in &new {
+                    let label = |m: &Value| m.get("label").and_then(|v| v.as_str()).unwrap_or(key).to_string();
+                    if let Some(was) = old.get(key).map(label) {
+                        sessions.rename(key, &was, &label(meta));
+                    }
+                }
+            }
+            registered_apps = registry::load_registered_apps();
+            dashboards = registry::load_dashboards();
+            apps_registry = registry::load_apps();
+            state.app_store.recompute_app_list_keeping_selection(&registered_apps);
+            state.needs_nav_rebuild = true;
         }
 
         if state.needs_nav_rebuild {
@@ -4315,15 +4372,13 @@ fn run_app() -> bool {
             continue;
         }
 
-        // ---- Intercept: Backup & Restore dialogs (Esc, typing an export label) ----
+        // ---- Intercept: Settings dialogs (Esc, typing a backup label or app name) ----
         if state.focus == FocusTarget::Main
             && matches!(state.active_page.as_deref(), Some("settings"))
-            && state.settings.backup.dialog.is_some()
+            && state.settings.dialog_open()
         {
-            if let Some(popup) = settings::pages::backup::handle_raw(key_event, &mut state.settings) {
-                if let Some(msg) = popup {
-                    state.popup = Some((msg, Instant::now()));
-                }
+            if let Some(result) = settings::page::handle_dialog_raw(key_event, &mut state.settings) {
+                apply_settings_action(&mut state, result);
                 continue;
             }
         }
@@ -5015,6 +5070,11 @@ fn run_app() -> bool {
         }
     }
 
+    // An unfinished branch switch goes back rather than being left half done
+    if let Some(job) = state.settings.dev.job.as_ref().filter(|j| j.is_running()) {
+        job.cancel_and_wait();
+    }
+
     // Embedded apps die with tuiOS; apps in their own windows carry on
     sessions.shutdown_all();
     drop(sessions);
@@ -5025,7 +5085,10 @@ fn run_app() -> bool {
     execute!(terminal.backend_mut(), LeaveAlternateScreen).ok();
     drop(terminal);
 
-    should_restart
+    if !should_restart {
+        return Exit::Quit;
+    }
+    state.settings.dev.take_ready().map_or(Exit::Restart, Exit::Relaunch)
 }
 
 /// Launch the apps ticked under Task Manager › Startup, in the background.

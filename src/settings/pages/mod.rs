@@ -5,6 +5,7 @@ pub mod backup;
 pub mod boot;
 pub mod button_mapping;
 pub mod category_order;
+pub mod developer;
 pub mod display;
 pub mod git;
 pub mod hotkeys;

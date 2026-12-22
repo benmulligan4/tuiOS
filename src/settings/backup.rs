@@ -27,6 +27,7 @@ const DEVICE_SPECIFIC: &[&str] = &[
     "task_manager.startup_apps",
     "task_manager.startup_modes",
     "touch.mode",
+    "developer",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -181,10 +182,23 @@ pub fn delete(info: &BackupInfo) -> Result<(), String> {
 
 /// Back up the current settings, then reset settings.json to the defaults.
 pub fn restore_defaults() -> Result<String, String> {
+    restore(persistence::default_settings(), "defaults")
+}
+
+/// The same, with the defaults built into the code instead of default-settings.json.
+pub fn restore_factory() -> Result<String, String> {
+    restore(persistence::factory_settings(), "factory defaults")
+}
+
+fn restore(mut settings: Value, name: &str) -> Result<String, String> {
     export("", BackupKind::Auto).map_err(|e| format!("Not restored — could not back up first: {}", e))?;
-    persistence::save(&persistence::default_settings());
-    crate::utilities::logging::settings("Settings restored to defaults");
-    Ok("Settings restored to defaults. Your previous settings were saved as an automatic backup.".into())
+    // Developer mode is a way into the settings, not one of them
+    if let Some(developer) = persistence::load().get("developer") {
+        settings["developer"] = developer.clone();
+    }
+    persistence::save(&settings);
+    crate::utilities::logging::settings(&format!("Settings restored to {}", name));
+    Ok(format!("Settings restored to {}. Your previous settings were saved as an automatic backup.", name))
 }
 
 // ── Import ───────────────────────────────────────────────────────────────────
@@ -247,7 +261,7 @@ pub struct Applied {
     pub jobs: Vec<(String, String, InstallLocation)>,
 }
 
-fn flatten(value: &Value, keys: &mut Vec<String>, out: &mut Vec<(Vec<String>, Value)>) {
+pub(super) fn flatten(value: &Value, keys: &mut Vec<String>, out: &mut Vec<(Vec<String>, Value)>) {
     match value {
         Value::Object(map) => {
             for (k, v) in map {
@@ -261,11 +275,11 @@ fn flatten(value: &Value, keys: &mut Vec<String>, out: &mut Vec<(Vec<String>, Va
     }
 }
 
-fn get_path<'a>(value: &'a Value, keys: &[String]) -> Option<&'a Value> {
+pub(super) fn get_path<'a>(value: &'a Value, keys: &[String]) -> Option<&'a Value> {
     keys.iter().try_fold(value, |v, k| v.get(k))
 }
 
-fn set_path(value: &mut Value, keys: &[String], new: Value) {
+pub(super) fn set_path(value: &mut Value, keys: &[String], new: Value) {
     let Some((last, parents)) = keys.split_last() else { return };
     let mut current = value;
     for key in parents {
@@ -290,7 +304,7 @@ fn title_case(segment: &str) -> String {
 }
 
 /// "appearance.accent_color" → "Appearance › Accent Color"; app keys are kept as written.
-fn pretty(keys: &[String]) -> String {
+pub(super) fn pretty(keys: &[String]) -> String {
     keys.iter()
         .enumerate()
         .map(|(i, k)| if keys[0] == "app_store" && i == 2 { clean_text(k) } else { title_case(k) })
@@ -298,7 +312,7 @@ fn pretty(keys: &[String]) -> String {
         .join(" › ")
 }
 
-fn show(value: Option<&Value>) -> String {
+pub(super) fn show(value: Option<&Value>) -> String {
     match value {
         None | Some(Value::Null) => "None".into(),
         Some(Value::Bool(b)) => if *b { "On".into() } else { "Off".into() },
@@ -318,12 +332,12 @@ fn show(value: Option<&Value>) -> String {
     }
 }
 
-fn is_device_specific(path: &str) -> bool {
+pub(super) fn is_device_specific(path: &str) -> bool {
     DEVICE_SPECIFIC.iter().any(|d| path == *d || path.starts_with(&format!("{}.", d)))
 }
 
 /// The app or dashboard a setting points at, if any.
-fn referenced(keys: &[String], value: &Value) -> Option<String> {
+pub(super) fn referenced(keys: &[String], value: &Value) -> Option<String> {
     let first = keys.first()?.as_str();
     match (first, keys.len()) {
         ("hotkeys", 2) => {

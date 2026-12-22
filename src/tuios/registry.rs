@@ -120,17 +120,72 @@ fn load(filename: &str) -> HashMap<String, Value> {
     map
 }
 
+// ── Renamed apps (`app_store.renames` in settings.json) ──────────────────────
+
+/// Holds a renamed app's real label while its entry is in memory.
+const ORIGINAL_LABEL: &str = "original_label";
+
+pub fn renames() -> serde_json::Map<String, Value> {
+    crate::settings::persistence::load()
+        .get("app_store")
+        .and_then(|s| s.get("renames"))
+        .and_then(|r| r.as_object())
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// Show each renamed app under its new name. `save_config` undoes this, so the new names
+/// never reach the config files.
+fn apply_renames(map: &mut HashMap<String, Value>, renames: &serde_json::Map<String, Value>) {
+    for (key, name) in renames {
+        let (Some(entry), Some(name)) = (map.get_mut(key).and_then(|e| e.as_object_mut()), name.as_str()) else {
+            continue;
+        };
+        let original = entry.get("label").cloned().unwrap_or_else(|| Value::from(key.as_str()));
+        entry.insert(ORIGINAL_LABEL.into(), original);
+        entry.insert("label".into(), name.into());
+    }
+}
+
+fn undo_rename(entry: &mut Value) {
+    if let Some(entry) = entry.as_object_mut() {
+        if let Some(original) = entry.shift_remove(ORIGINAL_LABEL) {
+            entry.insert("label".into(), original);
+        }
+    }
+}
+
+fn renamed(mut map: HashMap<String, Value>) -> HashMap<String, Value> {
+    apply_renames(&mut map, &renames());
+    map
+}
+
+/// An app's own name, whatever it has been renamed to.
+pub fn original_label(meta: &Value) -> Option<&str> {
+    meta.get(ORIGINAL_LABEL).or_else(|| meta.get("label")).and_then(|v| v.as_str())
+}
+
 pub fn load_settings() -> HashMap<String, Value> {
     load("settings.json")
 }
 
 /// Return dict of {name: {label, module}} from dashboards.json.
 pub fn load_dashboards() -> HashMap<String, Value> {
+    renamed(load_dashboards_as_saved())
+}
+
+/// dashboards.json without the user's renames.
+pub fn load_dashboards_as_saved() -> HashMap<String, Value> {
     load("dashboards.json")
 }
 
 /// Return dict of {name: {label, type, module/cmd}} from apps.json.
 pub fn load_apps() -> HashMap<String, Value> {
+    renamed(load_apps_as_saved())
+}
+
+/// apps.json without the user's renames.
+pub fn load_apps_as_saved() -> HashMap<String, Value> {
     load("apps.json")
 }
 
@@ -141,7 +196,7 @@ pub fn load_registered_apps() -> HashMap<String, Value> {
     for (key, entry) in builtin_store_entries() {
         map.insert(key, entry);
     }
-    map
+    renamed(map)
 }
 
 /// Write an updated registry back to the config file.
@@ -169,8 +224,29 @@ pub fn save_config(filename: &str, data: &HashMap<String, Value>) {
     for key in rest {
         ordered.insert(key.clone(), data[key].clone());
     }
+    ordered.values_mut().for_each(undo_rename);
 
     if let Ok(json) = serde_json::to_string_pretty(&Value::Object(ordered)) {
         let _ = fs::write(dir.join(filename), json);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn renames_show_in_memory_but_are_never_saved() {
+        let saved = json!({ "label": "bottom", "cmd": ["btm"] });
+        let mut apps = HashMap::from([("bottom".to_string(), saved.clone())]);
+        let renames = json!({ "bottom": "System Monitor", "gone": "Not installed" });
+        apply_renames(&mut apps, renames.as_object().unwrap());
+        let entry = apps.get_mut("bottom").unwrap();
+        assert_eq!(entry["label"], "System Monitor");
+        assert_eq!(original_label(entry), Some("bottom"));
+        undo_rename(entry);
+        assert_eq!(*entry, saved);
+        assert!(!apps.contains_key("gone"));
     }
 }

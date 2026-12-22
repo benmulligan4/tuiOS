@@ -12,11 +12,13 @@ use ratatui::{
 };
 
 use super::pages::{
-    about, appearance, audio, backup, boot, button_mapping, category_order, display, git, hotkeys, navbar,
+    about, appearance, audio, backup, boot, button_mapping, category_order, developer, display, git, hotkeys, navbar,
     power, task_bar, task_manager, touchscreen, utilities, wifi_bluetooth,
 };
 use super::state::{SettingsCategory, SettingsState, SubPage};
 use crate::touch::hits;
+use crate::tuios::models::Action;
+use crossterm::event::KeyEvent;
 
 pub fn render(frame: &mut Frame, area: Rect, border_style: Style, ss: &mut SettingsState) {
     let border_name = {
@@ -163,6 +165,7 @@ pub fn render(frame: &mut Frame, area: Rect, border_style: Style, ss: &mut Setti
         SettingsCategory::Utilities => utilities::render(frame, content_area, cursor, scroll),
         SettingsCategory::TaskManager => task_manager::render(frame, content_area, cursor, editing, false),
         SettingsCategory::BackupRestore => backup::render(frame, content_area, cursor, &ss.backup),
+        SettingsCategory::Developer => developer::render(frame, content_area, cursor, ss),
         SettingsCategory::Power => power::render(frame, content_area, cursor, scroll),
     }
 }
@@ -261,6 +264,7 @@ pub fn current_item_count(ss: &SettingsState) -> usize {
         SettingsCategory::Utilities => utilities::item_count(),
         SettingsCategory::TaskManager => task_manager::item_count(false),
         SettingsCategory::BackupRestore => backup::item_count(),
+        SettingsCategory::Developer => developer::item_count(ss),
         SettingsCategory::Power => power::item_count(),
     }
 }
@@ -273,8 +277,10 @@ pub enum SettingsAction {
     ShowPopup(String),
     /// The navbar dropdowns need rebuilding.
     RebuildNav,
-    /// Settings were replaced wholesale: show the message and rebuild the navbar.
+    /// Settings were replaced or apps changed: show the message, then reload every app list.
     Reload(String),
+    /// The same without a message.
+    ReloadApps,
 }
 
 fn open_subpage(ss: &mut SettingsState, sub: SubPage) {
@@ -355,8 +361,48 @@ pub fn handle_right_pane_enter(ss: &mut SettingsState) -> SettingsAction {
             Some(msg) => SettingsAction::Reload(msg),
             None => SettingsAction::None,
         },
+        SettingsCategory::Developer => developer::handle_enter(ss),
         _ => SettingsAction::None,
     }
 }
 
+// ── Dialogs (Backup & Restore, Developer) ────────────────────────────────────
 
+fn message(text: Option<String>) -> SettingsAction {
+    text.map_or(SettingsAction::None, SettingsAction::ShowPopup)
+}
+
+/// Keys while a dialog is open.
+pub fn handle_dialog(action: Action, ss: &mut SettingsState) -> SettingsAction {
+    if ss.dev.dialog.is_some() {
+        developer::handle_dialog(action, ss)
+    } else {
+        message(backup::handle_dialog(action, ss))
+    }
+}
+
+/// Raw keys while a dialog is open: Esc and typed text. None = not handled here.
+pub fn handle_dialog_raw(key: KeyEvent, ss: &mut SettingsState) -> Option<SettingsAction> {
+    if ss.dev.dialog.is_some() {
+        developer::handle_raw(key, ss)
+    } else {
+        backup::handle_raw(key, ss).map(message)
+    }
+}
+
+/// Point the open dialog at its button `i`, ready for Enter.
+pub fn select_dialog_button(ss: &mut SettingsState, i: usize) {
+    if ss.dev.dialog.is_some() {
+        developer::select_button(ss, i);
+    } else {
+        backup::select_button(ss, i);
+    }
+}
+
+pub fn scroll_dialog(ss: &mut SettingsState, rows: isize) {
+    if ss.dev.dialog.is_some() {
+        developer::scroll_dialog(ss, rows);
+    } else {
+        backup::scroll_preview(ss, rows);
+    }
+}

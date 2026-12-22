@@ -1,0 +1,116 @@
+{
+  "default_dashboard": "Dashboard-1",
+  "theme": "default",
+  "appearance": {
+    "accent_color": "Cyan",
+    "clock_enabled": false,
+    "clock_format_24h": true,
+    "clock_show_seconds": false,
+    "border_style": "Rounded",
+    "new_window_keeps_tuios_open": false,
+    "navbar_position": "Top",
+    "group_apps_by_category": true,
+    "app_category_submenu": true,
+    "nav_category_sort": "A → Z",
+    "nav_category_order": [],
+    "nav_app_sort": "A → Z",
+    "nav_show_counts": true,
+    "nav_wrap_around": true,
+    "intro_animation_enabled": true,
+    "boot_animation_style": "Modern",
+    "boot_animation_colour": "Default",
+    "boot_logo": "Static",
+    "boot_reveal": "Center",
+    "boot_duration": "Default",
+    "boot_splash_effect": true,
+    "boot_preview": true
+  },
+  "display": {
+    "fullscreen": false
+  },
+  "hotkeys": {
+    "key_1": null,
+    "key_2": null,
+    "key_3": null,
+    "key_4": null,
+    "key_5": null,
+    "key_6": null,
+    "key_7": null,
+    "key_8": null,
+    "key_9": null
+  },
+  "button_mapping": {
+    "focus_toggle_key": "Tab",
+    "switcher_key": "F12",
+    "task_manager_key": "Shift+F12"
+  },
+  "utilities": {
+    "onscreen_keyboard_enabled": false
+  },
+  "task_manager": {
+    "sample_interval": "1 s",
+    "background_scan": "5 s",
+    "nvidia_stats": true,
+    "history_length": "15 min",
+    "graph_style": "Line",
+    "kill_timeout": "3 s",
+    "exit_notifications": true,
+    "warn_on_exit": true,
+    "scrollback": "1000 lines",
+    "latency_target": "1.1.1.1",
+    "public_ip_lookup": true,
+    "alerts_enabled": true,
+    "alert_cpu": "90%",
+    "alert_ram": "90%",
+    "alert_temp": "85 °C",
+    "alert_sustain": "10 s",
+    "pi_power_alerts": true,
+    "startup_apps": [],
+    "startup_modes": {}
+  },
+  "task_bar": {
+    "enabled": true,
+    "width": "Auto",
+    "stats_position": "Below Navbar",
+    "tile_info": "Rotate",
+    "rotate_every": "3 s",
+    "group_instances": true,
+    "rotate": {
+      "status": true,
+      "cpu": false,
+      "cpu_memory": true,
+      "cpu_graph": false,
+      "uptime": true
+    },
+    "stats": {
+      "cpu": true,
+      "ram": true,
+      "gpu": false,
+      "swap": false,
+      "temperature": false,
+      "network": false,
+      "uptime": false
+    },
+    "colour_shown": "Green",
+    "colour_background": "Accent",
+    "colour_window": "Magenta",
+    "colour_suspended": "Yellow",
+    "colour_stopping": "Orange",
+    "colour_locating": "Grey",
+    "colour_crashed": "Red"
+  },
+  "touch": {
+    "mode": "Auto",
+    "tap": "One Tap Opens",
+    "confirm_risky": true,
+    "swipe_direction": "Natural",
+    "scroll_speed": "Normal",
+    "bar": true,
+    "bar_position": "Bottom",
+    "bar_height": "Auto",
+    "apps_button": "Running Apps",
+    "arrow_keys": "When Needed",
+    "keyboard_button": true,
+    "auto_keyboard": true
+  }
+}

@@ -489,6 +489,15 @@ impl Sessions {
         id
     }
 
+    /// Follow an app that was renamed. Sessions with a title of their own keep it.
+    pub fn rename(&mut self, key: &str, from: &str, to: &str) {
+        for s in self.list.iter_mut().filter(|s| s.key == key) {
+            if base_label(&s.label, s.instance) == from {
+                s.label = if s.instance > 1 { format!("{} ({})", to, s.instance) } else { to.to_string() };
+            }
+        }
+    }
+
     fn instance_label(&self, key: &str, label: &str) -> String {
         let n = self.next_instance(key);
         if n > 1 { format!("{} ({})", label, n) } else { label.to_string() }

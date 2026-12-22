@@ -246,7 +246,7 @@ fn back(c: &mut Ctx) -> Vec<KeyEvent> {
                 return Vec::new();
             }
             ss.terminal_focused = false;
-            if ss.backup.dialog.is_some() {
+            if ss.dialog_open() {
                 return esc();
             }
             if ss.subpage.is_none() {
@@ -542,8 +542,8 @@ fn tap_settings(target: Target, one_tap: bool, c: &mut Ctx) -> Vec<KeyEvent> {
             Vec::new()
         }
         Target::SettingsDialog(i) => {
-            settings::pages::backup::select_button(ss, i);
-            if ss.backup.dialog.is_some() { enter } else { Vec::new() }
+            settings::page::select_dialog_button(ss, i);
+            if ss.dialog_open() { enter } else { Vec::new() }
         }
         Target::SettingsRow(i) => {
             if ss.editing_setting && settings::page::uses_vertical_cycle(ss) && ss.right_cursor != i {
@@ -858,7 +858,12 @@ fn scroll(x: u16, y: u16, rows: i32, c: &mut Ctx) {
             let max = state.settings.terminal_output.len().saturating_sub(1);
             state.settings.terminal_scroll = shifted(state.settings.terminal_scroll, max);
         }
-        Scroll::SettingsDialog => settings::pages::backup::scroll_preview(&mut state.settings, by),
+        Scroll::SettingsDialog => settings::page::scroll_dialog(&mut state.settings, by),
+        Scroll::Developer(list) => {
+            if let Some(line) = list.cursor_after(rows) {
+                settings::pages::developer::select_line(&mut state.settings, line);
+            }
+        }
         Scroll::Backups(list) => {
             if let Some(cursor) = list.cursor_after(rows) {
                 if state.settings.subpage == Some(SubPage::Backups) {

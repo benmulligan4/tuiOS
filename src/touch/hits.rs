@@ -103,6 +103,8 @@ pub enum Scroll {
     SettingsOutput,
     SettingsDialog,
     Backups(List),
+    /// A Developer list; its rows are lines on screen.
+    Developer(List),
     StoreList(List),
     StoreDetails,
     StoreTerminal,
