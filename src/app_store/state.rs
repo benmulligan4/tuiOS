@@ -3,6 +3,41 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 use serde_json::Value;
+use unicode_width::UnicodeWidthChar;
+
+/// Split a log line into the rows it takes in a terminal pane `width` columns wide.
+/// Continuation rows are indented further so they read as part of the same line.
+fn wrap_log_line(line: &str, width: usize) -> Vec<String> {
+    // Tabs would otherwise be dropped when drawn, along with any other control character
+    let text: String = line.replace('\t', "    ").chars().filter(|c| !c.is_control()).collect();
+    let mut rest = text.as_str();
+    let mut indent = "  ";
+    let mut rows = Vec::new();
+    loop {
+        let room = width.saturating_sub(indent.len()).max(1);
+        let mut used = 0;
+        let overflow = rest.char_indices().find(|(_, c)| {
+            used += c.width().unwrap_or(0);
+            used > room
+        });
+        let Some((mut cut, next)) = overflow else {
+            rows.push(format!("{indent}{rest}"));
+            return rows;
+        };
+        // Break between words where possible; a longer word is split at the edge
+        let end = if next == ' ' { cut + 1 } else { cut };
+        match rest[..end].rfind(' ') {
+            Some(space) if !rest[..space].trim().is_empty() => cut = space,
+            _ => cut = cut.max(rest.chars().next().map_or(0, char::len_utf8)),
+        }
+        rows.push(format!("{indent}{}", rest[..cut].trim_end()));
+        rest = rest[cut..].trim_start();
+        if rest.is_empty() {
+            return rows;
+        }
+        indent = "    ";
+    }
+}
 
 /// True for the two categories reserved for apps/dashboards that ship with tuiOS.
 pub fn is_builtin_category(category: &str) -> bool {
@@ -139,8 +174,9 @@ pub struct AppStoreState {
     pub terminal_scroll: usize,
     /// Follow the tail of the log instead of holding the manual scroll position
     pub terminal_follow: bool,
-    /// Viewport height recorded by the renderer, so key handling can clamp scrolling
+    /// Viewport size recorded by the renderer, so key handling can clamp scrolling
     pub terminal_view_height: std::cell::Cell<usize>,
+    pub terminal_view_width: std::cell::Cell<usize>,
     /// Queue item whose log the terminal is showing; None follows the running job
     pub viewing_item: Option<u64>,
     pub queue: super::queue::InstallQueue,
@@ -218,6 +254,7 @@ impl AppStoreState {
             terminal_scroll: 0,
             terminal_follow: true,
             terminal_view_height: std::cell::Cell::new(10),
+            terminal_view_width: std::cell::Cell::new(80),
             viewing_item: None,
             queue: super::queue::InstallQueue::new(),
             confirm_dialog: None,
@@ -424,10 +461,46 @@ impl AppStoreState {
         self.viewed_item().map(|i| i.log.as_slice()).unwrap_or(&[])
     }
 
+    /// Scroll positions count log lines, however many rows each one wraps to.
     pub fn terminal_max_scroll(&self) -> usize {
-        self.visible_log()
-            .len()
-            .saturating_sub(self.terminal_view_height.get().max(1))
+        let height = self.terminal_view_height.get().max(1);
+        let width = self.terminal_view_width.get();
+        let log = self.visible_log();
+        let mut rows = 0;
+        let fitting = log
+            .iter()
+            .rev()
+            .take_while(|line| {
+                rows += wrap_log_line(line, width).len();
+                rows <= height
+            })
+            .count();
+        // A last line taller than the pane still needs a position of its own
+        (log.len() - fitting).min(log.len().saturating_sub(1))
+    }
+
+    /// Rows to draw in the terminal pane, each with the log line it came from.
+    /// At the bottom they are filled from the end, so the newest output stays in view.
+    pub fn terminal_rows(&self) -> Vec<(String, &str)> {
+        fn wrapped(line: &str, width: usize) -> impl DoubleEndedIterator<Item = (String, &str)> {
+            wrap_log_line(line, width).into_iter().map(move |row| (row, line))
+        }
+        let height = self.terminal_view_height.get().max(1);
+        let width = self.terminal_view_width.get();
+        let log = self.visible_log();
+        let scroll = self.effective_terminal_scroll();
+        if scroll < self.terminal_max_scroll() {
+            log[scroll..].iter().flat_map(|l| wrapped(l, width)).take(height).collect()
+        } else {
+            let mut rows: Vec<_> = log
+                .iter()
+                .rev()
+                .flat_map(|l| wrapped(l, width).rev())
+                .take(height)
+                .collect();
+            rows.reverse();
+            rows
+        }
     }
 
     /// Scroll offset actually used for drawing — follow mode pins it to the tail.
@@ -830,6 +903,38 @@ mod tests {
         assert_eq!(s.left_cursor, 4);
         s.jump_left_cursor(false);
         assert_eq!(s.left_cursor, 0);
+    }
+
+    #[test]
+    fn long_log_lines_wrap_without_losing_text() {
+        assert_eq!(wrap_log_line("   Compiling a", 20), ["     Compiling a"]);
+        assert_eq!(
+            wrap_log_line("   Compiling serde v1.0.0", 20),
+            ["     Compiling serde", "    v1.0.0"]
+        );
+        // No space to break at: split at the edge
+        assert_eq!(wrap_log_line("abcdefghijkl", 8), ["  abcdef", "    ghij", "    kl"]);
+    }
+
+    #[test]
+    fn a_wrapped_line_scrolls_as_one_line() {
+        let mut s = AppStoreState::new();
+        s.queue.enqueue("a", "A", crate::app_store::queue::QueueOp::DownloadReadmes).unwrap();
+        s.queue.items[0].extend_log(["one", "two", "aaaa bbbb cccc", "end"].map(String::from));
+        s.terminal_view_width.set(8);
+        s.terminal_view_height.set(3);
+        let rows = |s: &AppStoreState| s.terminal_rows().into_iter().map(|r| r.0).collect::<Vec<_>>();
+
+        // At the bottom the newest rows show, even part way through a wrapped line
+        assert_eq!(s.terminal_max_scroll(), 3);
+        assert_eq!(rows(&s), ["    bbbb", "    cccc", "  end"]);
+
+        // One step up lands on the start of the wrapped line, the next on the line before it
+        s.terminal_follow = false;
+        s.terminal_scroll = 2;
+        assert_eq!(rows(&s), ["  aaaa", "    bbbb", "    cccc"]);
+        s.terminal_scroll = 1;
+        assert_eq!(rows(&s), ["  two", "  aaaa", "    bbbb"]);
     }
 
     #[test]

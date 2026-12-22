@@ -1088,28 +1088,27 @@ fn render_terminal_panel(
     let inner = area.inner(Margin { horizontal: 1, vertical: 1 });
     let visible_height = inner.height as usize;
     state.terminal_view_height.set(visible_height.max(1));
+    state.terminal_view_width.set(inner.width as usize);
 
-    let log = state.visible_log();
     let mut lines: Vec<Line> = Vec::new();
 
-    if log.is_empty() {
+    if state.visible_log().is_empty() {
         lines.push(Line::from(Span::styled(
             "  (waiting for output…)",
             Style::default().fg(Color::DarkGray),
         )));
     } else {
-        let scroll = state.effective_terminal_scroll();
-        let end = (scroll + visible_height).min(log.len());
-        for line in &log[scroll..end] {
+        for (row, line) in state.terminal_rows() {
             lines.push(Line::from(Span::styled(
-                format!("  {}", line),
+                row,
                 Style::default().fg(log_color(line)),
             )));
         }
 
-        if focused && log.len() > visible_height {
+        let max_scroll = state.terminal_max_scroll();
+        if focused && max_scroll > 0 {
             // Counted against the last scrollable position, so the bottom reads N/N
-            let info = format!(" {}/{} ", scroll, log.len() - visible_height);
+            let info = format!(" {}/{} ", state.effective_terminal_scroll(), max_scroll);
             let info_width = info.len() as u16;
             if area.width > info_width + 2 {
                 let indicator_rect = Rect {
