@@ -34,7 +34,9 @@ This does steps 2–5 for you. It installs the build tools, clones tuiOS into
 keys tuiOS needs, unless you already have your own `extra-keys` row. When it finishes,
 type `tuios` to start.
 
-Re-run the same command at any time to update and rebuild. Useful options (pass them
+Re-run the same command at any time to update and rebuild. You can also update from inside
+tuiOS: turn on **Settings › Developer › Developer Mode**, then use **Update & Run Latest**.
+Useful options (pass them
 after `bash -s --`, for example `... | bash -s -- --jobs 2`):
 
 | Option | What it does |

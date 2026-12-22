@@ -748,7 +748,7 @@ pub fn add_to_config(
         config = registry::load_dashboards();
     }
 
-    let label = meta.get("label").and_then(|v| v.as_str()).unwrap_or(app_key);
+    let label = registry::original_label(meta).unwrap_or(app_key);
     let version = meta.get("version").and_then(|v| v.as_str()).unwrap_or("unknown");
     let repo = meta.get("repository").and_then(|v| v.as_str()).unwrap_or("");
 
@@ -875,8 +875,8 @@ pub fn sync_installed_apps(registered: &HashMap<String, Value>) -> bool {
     invalidate_install_cache();
 
     let mut changed = false;
-    let mut apps_config = registry::load_apps();
-    let mut dash_config = registry::load_dashboards();
+    let mut apps_config = registry::load_apps_as_saved();
+    let mut dash_config = registry::load_dashboards_as_saved();
     let mut registered_updates: Vec<(String, String)> = Vec::new();
 
     for (key, meta) in registered {
@@ -920,7 +920,7 @@ pub fn sync_installed_apps(registered: &HashMap<String, Value>) -> bool {
             (_, Some("git")) => "git",
             _ => "global",
         };
-        let label = meta.get("label").and_then(|v| v.as_str()).unwrap_or(key);
+        let label = registry::original_label(meta).unwrap_or(key);
         let version = meta.get("version").and_then(|v| v.as_str()).unwrap_or("unknown");
         let repo = meta.get("repository").and_then(|v| v.as_str()).unwrap_or("");
         // An app already in the config keeps its original install time; anything
@@ -972,7 +972,7 @@ pub fn sync_installed_apps(registered: &HashMap<String, Value>) -> bool {
 
 /// Open a URL in the system browser.
 pub fn open_url(url: &str) -> bool {
-    logging::info(&format!("App Store: opening URL: {}", url));
+    logging::info(&format!("Opening URL: {}", url));
     let result = if cfg!(target_os = "windows") {
         Command::new("cmd").args(["/C", "start", "", url]).spawn()
     } else if cfg!(target_os = "macos") {

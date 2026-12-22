@@ -5,7 +5,6 @@ pub enum SettingsCategory {
     About,
     WifiBluetooth,
     Audio,
-    Display,
     Touchscreen,
     Appearance,
     NavigationBar,
@@ -15,7 +14,9 @@ pub enum SettingsCategory {
     Utilities,
     TaskManager,
     BackupRestore,
+    Developer,
     Power,
+    Credits,
 }
 
 impl SettingsCategory {
@@ -23,7 +24,6 @@ impl SettingsCategory {
         SettingsCategory::About,
         SettingsCategory::WifiBluetooth,
         SettingsCategory::Audio,
-        SettingsCategory::Display,
         SettingsCategory::Touchscreen,
         SettingsCategory::Appearance,
         SettingsCategory::NavigationBar,
@@ -33,7 +33,9 @@ impl SettingsCategory {
         SettingsCategory::Utilities,
         SettingsCategory::TaskManager,
         SettingsCategory::BackupRestore,
+        SettingsCategory::Developer,
         SettingsCategory::Power,
+        SettingsCategory::Credits,
     ];
 
     pub fn label(&self) -> &'static str {
@@ -41,7 +43,6 @@ impl SettingsCategory {
             SettingsCategory::About => "About tuiOS",
             SettingsCategory::WifiBluetooth => "WiFi & Bluetooth",
             SettingsCategory::Audio => "Audio",
-            SettingsCategory::Display => "Display",
             SettingsCategory::Touchscreen => "Touchscreen",
             SettingsCategory::Appearance => "Appearance",
             SettingsCategory::NavigationBar => "Navigation Bar",
@@ -51,6 +52,8 @@ impl SettingsCategory {
             SettingsCategory::Utilities => "Utilities",
             SettingsCategory::TaskManager => "Task Manager",
             SettingsCategory::BackupRestore => "Backup & Restore",
+            SettingsCategory::Developer => "Developer",
+            SettingsCategory::Credits => "Credits",
             SettingsCategory::Power => "Power",
         }
     }
@@ -84,6 +87,11 @@ pub enum SubPage {
     TaskBarRotation,
     ResourceAlerts,
     Backups,
+    DevBranches,
+    DevApprovals,
+    DevRename,
+    DevInspector,
+    DevCrashes,
 }
 
 impl SubPage {
@@ -97,6 +105,11 @@ impl SubPage {
             SubPage::TaskBarRotation => "Rotation",
             SubPage::ResourceAlerts => "Resource Alerts",
             SubPage::Backups => "Import Settings",
+            SubPage::DevBranches => "Branches & Updates",
+            SubPage::DevApprovals => "tuiOS Approved Apps",
+            SubPage::DevRename => "Rename Apps",
+            SubPage::DevInspector => "Settings Inspector",
+            SubPage::DevCrashes => "Crash Reports",
         }
     }
 
@@ -134,6 +147,8 @@ pub struct SettingsState {
     pub subpage: Option<SubPage>,
     /// Backup & Restore: backup list, open dialog, confirmed import.
     pub backup: super::pages::backup::BackupUi,
+    /// Developer: lists, open dialog, the running branch switch or update.
+    pub dev: super::pages::developer::DevUi,
 }
 
 impl SettingsState {
@@ -150,6 +165,7 @@ impl SettingsState {
             editing_setting: false,
             subpage: None,
             backup: super::pages::backup::BackupUi::new(),
+            dev: super::pages::developer::DevUi::new(),
         }
     }
 
@@ -168,5 +184,10 @@ impl SettingsState {
         self.editing_setting = false;
         self.subpage = None;
         self.backup.dialog = None;
+        self.dev.dialog = None;
+    }
+
+    pub fn dialog_open(&self) -> bool {
+        self.backup.dialog.is_some() || self.dev.dialog.is_some()
     }
 }
