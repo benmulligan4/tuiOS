@@ -29,6 +29,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, edit
         } else {
             value_style
         };
+        super::hit_row(area, lines.len(), item_idx, (is_active && editing).then_some(24));
         if is_active && editing {
             lines.push(Line::from(vec![
                 Span::styled(format!("{}{:<24}", prefix, format!("Hotkey {}", key_num)), style),

@@ -29,6 +29,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, _edi
         } else {
             value_style
         };
+        super::hit_row(area, lines.len(), i, None);
         lines.push(Line::from(vec![
             Span::styled(format!("{}{:<20}", prefix, label), style),
             Span::styled(format!("  {}", value), style),

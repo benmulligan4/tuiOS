@@ -8,7 +8,7 @@ use std::cell::RefCell;
 use std::io;
 use std::time::{Duration, Instant};
 
-use crossterm::event::{self, Event, KeyEventKind};
+use crossterm::event;
 use ratatui::{
     layout::Rect,
     style::{Color, Style},
@@ -146,9 +146,7 @@ pub fn draw_preview(frame: &mut Frame, area: Rect, accent: Color, options: Optio
 
 fn skip_requested() -> io::Result<bool> {
     if event::poll(Duration::from_millis(FRAME_MS))? {
-        if let Event::Key(key) = event::read()? {
-            return Ok(key.kind == KeyEventKind::Press);
-        }
+        return Ok(crate::tuios::touch_input::is_press(&event::read()?));
     }
     Ok(false)
 }

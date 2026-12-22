@@ -7,11 +7,11 @@
 # Usage (inside Termux):
 #   bash x/android-setup.sh [--dir PATH] [--branch NAME] [--jobs N] [--with-api] [--skip-upgrade]
 # Or without cloning first:
-#   curl -fsSL https://raw.githubusercontent.com/benmulligan4/TUIX/tuiOS/x/android-setup.sh | bash
+#   curl -fsSL https://raw.githubusercontent.com/benmulligan4/tuiOS/tuiOS/x/android-setup.sh | bash
 
 set -euo pipefail
 
-REPO_URL="${TUIOS_REPO_URL:-https://github.com/benmulligan4/TUIX.git}"
+REPO_URL="${TUIOS_REPO_URL:-https://github.com/benmulligan4/tuiOS.git}"
 
 say()  { printf '\n\033[1;36m==> %s\033[0m\n' "$1"; }
 warn() { printf '\033[1;33m[!] %s\033[0m\n' "$1"; }
@@ -80,6 +80,11 @@ main() {
     # ── Source ─────────────────────────────────────────────────────────────
     if [ -d "$dir/.git" ]; then
         say "Updating tuiOS in $dir"
+        # Installs made before the repository was renamed still point at the old address
+        case "$(git -C "$dir" remote get-url origin 2>/dev/null || true)" in
+            *github.com[:/]benmulligan4/TUIX|*github.com[:/]benmulligan4/TUIX.git)
+                git -C "$dir" remote set-url origin "$REPO_URL" ;;
+        esac
         git -C "$dir" fetch origin
         if [ -n "$branch" ] && [ "$(git -C "$dir" branch --show-current)" != "$branch" ]; then
             git -C "$dir" checkout "$branch"
@@ -134,12 +139,12 @@ EOF
     if grep -qE '^[[:space:]]*extra-keys[[:space:]]*=' "$props" 2>/dev/null; then
         warn "Keeping your existing extra-keys row in $props."
     else
-        say "Adding an extra-keys row (Esc, Tab, Ctrl, Alt, F12, arrows)"
+        say "Adding an extra-keys row (Esc, Tab, Ctrl, Alt, F12, arrows, keyboard)"
         cat >> "$props" <<'EOF'
 
 # Added by tuiOS x/android-setup.sh
 extra-keys = [['ESC','TAB','CTRL','ALT','F12','UP','ENTER'], \
-              ['SHIFT','HOME','END','PGUP','LEFT','DOWN','RIGHT']]
+              ['SHIFT','HOME','END','KEYBOARD','LEFT','DOWN','RIGHT']]
 EOF
         command -v termux-reload-settings >/dev/null && termux-reload-settings || true
     fi

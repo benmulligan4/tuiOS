@@ -18,6 +18,7 @@ use serde_json::Value;
 use super::queue::{QueueOp, QueueStatus};
 use super::readme_manager::ReadmeOrigin;
 use super::state::{AppStoreFocus, AppStoreState, ConfirmAction, InstallStatus};
+use crate::touch::hits::{self, Scroll, StoreTap, Target};
 
 /// Width of the install queue column.
 const QUEUE_WIDTH: u16 = 46;
@@ -136,6 +137,7 @@ pub fn render(
             .constraints([details_c, bottom_c])
             .split(full_right_area);
 
+        hits::area(right_sections[0], Target::Store(StoreTap::Details));
         if state.details_minimised() {
             render_min_bar(
                 frame,
@@ -155,6 +157,10 @@ pub fn render(
                 right_sections[0],
             );
             render_right_pane(frame, right_sections[0], state, registered, accent, right_focused);
+            if right_focused {
+                let title = Rect { height: 1, width: details_title.len() as u16 + 1, ..right_sections[0] };
+                hits::button(title, Target::Key(hits::key(crossterm::event::KeyCode::Char('m'))));
+            }
         }
 
         let bottom_area = right_sections[1];
@@ -173,11 +179,13 @@ pub fn render(
                 ])
                 .split(bottom_area);
             if term_min {
+                hits::area(rows[0], Target::Store(StoreTap::Terminal));
                 render_min_bar(frame, rows[0], &terminal_bar_label(state), term_focused, accent);
             } else {
                 render_terminal_panel(frame, rows[0], state, btype, accent, page_focused);
             }
             if queue_min {
+                hits::area(rows[1], Target::Store(StoreTap::Queue));
                 render_min_bar(frame, rows[1], &queue_bar_label(state), queue_focused, accent);
             } else {
                 render_queue_panel(frame, rows[1], state, btype, accent, page_focused);
@@ -199,6 +207,7 @@ pub fn render(
             }
         }
     } else {
+        hits::area(full_right_area, Target::Store(StoreTap::Details));
         frame.render_widget(
             page_label(pane_block(" Details ", right_focused, btype, accent)),
             full_right_area,
@@ -227,6 +236,7 @@ fn render_left_pane(
     );
 
     let mut lines: Vec<Line> = Vec::new();
+    let tap = |line: usize, target: StoreTap| hits::button(hits::line(area, line), Target::Store(target));
 
     // Search bar
     let search_style = if state.focus == AppStoreFocus::SearchBar {
@@ -247,6 +257,7 @@ fn render_left_pane(
     } else {
         format!(" [/] {}", state.search_query)
     };
+    tap(lines.len(), StoreTap::Search);
     lines.push(Line::from(Span::styled(search_text, search_style)));
 
     // Awesome Ratatui App Browser button
@@ -261,6 +272,7 @@ fn render_left_pane(
     } else {
         Style::default().fg(Color::DarkGray)
     };
+    tap(lines.len(), StoreTap::BrowseButton);
     lines.push(Line::from(Span::styled(
         " ✚ Browse Awesome Ratatui",
         browser_style,
@@ -276,6 +288,7 @@ fn render_left_pane(
     } else {
         Style::default().fg(Color::DarkGray)
     };
+    tap(lines.len(), StoreTap::Filter(0));
     lines.push(Line::from(Span::styled(
         format!(" {} Filters & Sort", arrow),
         panel_style,
@@ -295,6 +308,7 @@ fn render_left_pane(
 
         // Sort mode (cursor 1)
         let sort_arrow = if state.sort_dropdown_open { "▲" } else { "▼" };
+        tap(lines.len(), StoreTap::Filter(1));
         lines.push(Line::from(Span::styled(
             format!("   Sort: {} {}", state.sort_mode.label(), sort_arrow),
             item_style(1),
@@ -309,6 +323,7 @@ fn render_left_pane(
                 } else {
                     Style::default().fg(Color::DarkGray)
                 };
+                tap(lines.len(), StoreTap::SortOption(si));
                 lines.push(Line::from(Span::styled(
                     format!("{}{}", prefix, mode.label()),
                     s,
@@ -318,6 +333,7 @@ fn render_left_pane(
 
         // Organise by category (cursor 2)
         let g_check = if state.group_by_category { "[*]" } else { "[ ]" };
+        tap(lines.len(), StoreTap::Filter(2));
         lines.push(Line::from(Span::styled(
             format!("   {}  Organise by Category", g_check),
             item_style(2),
@@ -325,6 +341,7 @@ fn render_left_pane(
 
         // Show Installed (cursor 3)
         let i_check = if state.filter_show_installed { "[*]" } else { "[ ]" };
+        tap(lines.len(), StoreTap::Filter(3));
         lines.push(Line::from(Span::styled(
             format!("   {}  Show Installed", i_check),
             item_style(3),
@@ -332,6 +349,7 @@ fn render_left_pane(
 
         // Show Uninstalled (cursor 4)
         let u_check = if state.filter_show_uninstalled { "[*]" } else { "[ ]" };
+        tap(lines.len(), StoreTap::Filter(4));
         lines.push(Line::from(Span::styled(
             format!("   {}  Show Uninstalled", u_check),
             item_style(4),
@@ -339,6 +357,7 @@ fn render_left_pane(
 
         // Favourites only (cursor 5)
         let f_check = if state.filter_favourites_only { "[*]" } else { "[ ]" };
+        tap(lines.len(), StoreTap::Filter(5));
         lines.push(Line::from(Span::styled(
             format!("   {}  Favourites Only", f_check),
             item_style(5),
@@ -352,6 +371,7 @@ fn render_left_pane(
         } else {
             Style::default().fg(Color::DarkGray)
         };
+        tap(lines.len(), StoreTap::Filter(6));
         lines.push(Line::from(Span::styled("   ✖  Clear All Filters", clear_style)));
 
         // Category filters (cursor 7..7+N-1)
@@ -361,6 +381,7 @@ fn render_left_pane(
         for (ci, cat) in categories.iter().enumerate() {
             let is_shown = !state.filter_categories.contains(cat);
             let check = if is_shown { "[*]" } else { "[ ]" };
+            tap(lines.len(), StoreTap::Filter(AppStoreState::CATEGORY_FILTER_BASE + ci));
             lines.push(Line::from(Span::styled(
                 format!("    {}  {}", check, cat),
                 item_style(AppStoreState::CATEGORY_FILTER_BASE + ci),
@@ -375,6 +396,7 @@ fn render_left_pane(
     } else {
         Style::default().fg(Color::DarkGray)
     };
+    tap(lines.len(), StoreTap::Filter(refresh_idx));
     lines.push(Line::from(Span::styled(
         " ↻ Refresh installed apps",
         refresh_style,
@@ -400,6 +422,8 @@ fn render_left_pane(
         scroll = scroll.min(state.left_visible_rows.len().saturating_sub(list_height));
     }
     state.left_scroll.set(scroll);
+    let list = hits::List { first: scroll, visible: list_height, total: state.left_visible_rows.len() };
+    hits::scroll(area, Scroll::StoreList(list));
 
     use super::state::LeftRowKind;
     for (i, row) in state.left_visible_rows.iter().enumerate().skip(scroll) {
@@ -409,6 +433,9 @@ fn render_left_pane(
 
         let is_selected = i == state.left_cursor;
         let in_app_list = state.focus == AppStoreFocus::LeftPane;
+        if !matches!(row, LeftRowKind::Spacer) {
+            hits::row(hits::line(area, lines.len()), Target::Store(StoreTap::ListRow(i)));
+        }
 
         match row {
             LeftRowKind::Spacer => {
@@ -903,11 +930,20 @@ fn finish_right_pane(
     let total_lines = lines.len();
     state.right_view_height.set(visible_height);
     state.right_total_lines.set(total_lines);
-    *state.right_action_lines.borrow_mut() = action_lines;
 
     let max_scroll = total_lines.saturating_sub(visible_height);
     let scroll = state.right_scroll.min(max_scroll);
     let end = (scroll + visible_height).min(total_lines);
+
+    hits::scroll(right_inner, Scroll::StoreDetails);
+    for (i, &line) in action_lines.iter().enumerate().filter(|(_, l)| (scroll..end).contains(*l)) {
+        let row = hits::line(right_inner, line - scroll);
+        // Only as wide as the label: the space beside "Uninstall" is not a button
+        let width = (lines[line].width() as u16).min(row.width);
+        hits::button(Rect { width, ..row }, Target::Store(StoreTap::Action(i)));
+    }
+    *state.right_action_lines.borrow_mut() = action_lines;
+
     let visible_lines: Vec<Line> = if total_lines > visible_height {
         lines[scroll..end].to_vec()
     } else {
@@ -990,6 +1026,8 @@ fn render_terminal_panel(
 ) {
     let focused = state.focus == AppStoreFocus::Terminal;
     let pinned = state.viewing_item.is_some();
+    hits::area(area, Target::Store(StoreTap::Terminal));
+    hits::scroll(area, Scroll::StoreTerminal);
 
     // The job description lives in the border title rather than a separate banner
     let mut title = match state.queue.running() {
@@ -1026,7 +1064,15 @@ fn render_terminal_panel(
             state.queue.pending_count()
         ));
     }
-    if !focused {
+    if hits::active() {
+        title.push_str(if focused && state.terminal_expanded() {
+            "[tap to shrink] "
+        } else if focused {
+            "[tap to expand] "
+        } else {
+            ""
+        });
+    } else if !focused {
         title.push_str("[Shift+Tab to enter] ");
     } else if state.terminal_expanded() {
         title.push_str("[W/S scroll  Enter shrink  M minimise] ");
@@ -1124,7 +1170,28 @@ fn render_queue_panel(
     // selected row so the two never get confused.
     let mut footer: Vec<Line> = Vec::new();
     footer.push(Line::from(Span::styled("─".repeat(width), hint_style)));
-    if focused {
+    hits::area(area, Target::Store(StoreTap::Queue));
+    hits::scroll(area, Scroll::StoreQueue);
+    if hits::active() {
+        let button = |text: &'static str| Span::styled(text, Style::default().fg(Color::White).bg(Color::Indexed(238)));
+        let row = vec![
+            button(if state.queue.paused { " Resume " } else { " Pause " }),
+            Span::raw(" "),
+            button(" Clear queue "),
+            Span::raw(" "),
+            button(" Minimise "),
+        ];
+        hits::spans(inner, (inner.height as usize).saturating_sub(1), &row, |i| {
+            let key = match i {
+                0 => 'p',
+                2 => 'x',
+                4 => 'm',
+                _ => return None,
+            };
+            Some(Target::Store(StoreTap::QueueKey(key)))
+        });
+        footer.push(Line::from(row));
+    } else if focused {
         let paused = if state.queue.paused { "P resume" } else { "P pause" };
         footer.push(Line::from(Span::styled(
             format!(" {}   X clear queue   M minimise", paused),
@@ -1139,6 +1206,7 @@ fn render_queue_panel(
 
     let mut lines: Vec<Line> = Vec::new();
     let mut cursor_line = 0usize;
+    let mut taps: Vec<(usize, StoreTap)> = Vec::new();
 
     if state.queue.items.is_empty() {
         lines.push(Line::from(Span::styled(
@@ -1185,6 +1253,7 @@ fn render_queue_panel(
         } else {
             pad_clip(&format!("{} {}", left, right), width)
         };
+        taps.push((lines.len(), StoreTap::QueueRow(i)));
         lines.push(Line::from(Span::styled(row, style)));
 
         if expanded {
@@ -1210,6 +1279,7 @@ fn render_queue_panel(
                     Style::default().fg(Color::White)
                 };
                 let prefix = if sel { "   » " } else { "     " };
+                taps.push((lines.len(), StoreTap::QueueOption(oi)));
                 lines.push(Line::from(Span::styled(
                     format!("{}[ {} ]", prefix, opt.label()),
                     opt_style,
@@ -1224,14 +1294,15 @@ fn render_queue_panel(
 
     // Keep the selected row on screen above the pinned footer
     let body_height = (inner.height as usize).saturating_sub(footer.len());
-    let mut out: Vec<Line> = if lines.len() > body_height {
-        let start = cursor_line
-            .saturating_sub(body_height / 3)
-            .min(lines.len() - body_height);
-        lines[start..start + body_height].to_vec()
-    } else {
-        lines
-    };
+    let start = cursor_line
+        .saturating_sub(body_height / 3)
+        .min(lines.len().saturating_sub(body_height));
+    for (line, target) in taps {
+        if (start..start + body_height).contains(&line) {
+            hits::button(hits::line(inner, line - start), Target::Store(target));
+        }
+    }
+    let mut out: Vec<Line> = lines.into_iter().skip(start).take(body_height).collect();
     while out.len() < body_height {
         out.push(Line::from(""));
     }
@@ -1288,6 +1359,7 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
             width,
             height,
         };
+        hits::dialog(area, popup_rect);
         frame.render_widget(Clear, popup_rect);
         frame.render_widget(
             Block::default()
@@ -1308,6 +1380,7 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
             } else {
                 Style::default().fg(Color::White)
             };
+            hits::button(hits::line(inner, i + 2), Target::Store(StoreTap::Confirm(i)));
             let prefix = if i == state.confirm_cursor { "  » " } else { "    " };
             lines.push(Line::from(Span::styled(format!("{}{}", prefix, opt), style)));
         }
@@ -1323,6 +1396,7 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
             width,
             height,
         };
+        hits::dialog(area, popup_rect);
         frame.render_widget(Clear, popup_rect);
         frame.render_widget(
             Block::default()
@@ -1347,12 +1421,16 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
             .map(|l| Line::from(Span::styled(format!("  {}", l), Style::default().fg(Color::White))))
             .collect();
         lines.push(Line::from(""));
-        lines.push(Line::from(vec![
+        let buttons = vec![
             Span::styled("     ", Style::default()),
             Span::styled(" Yes ", yes_style),
             Span::styled("    ", Style::default()),
             Span::styled(" No ", no_style),
-        ]));
+        ];
+        hits::spans(inner, lines.len(), &buttons, |i| {
+            (i % 2 == 1).then_some(Target::Store(StoreTap::Confirm(i / 2)))
+        });
+        lines.push(Line::from(buttons));
         frame.render_widget(Paragraph::new(lines), inner);
     }
 }
@@ -1377,6 +1455,7 @@ fn render_install_location_dialog(frame: &mut Frame, area: Rect, state: &AppStor
         height,
     };
 
+    hits::dialog(area, popup_rect);
     frame.render_widget(Clear, popup_rect);
 
     let retrying = state.retry_item_id.is_some();
@@ -1409,6 +1488,7 @@ fn render_install_location_dialog(frame: &mut Frame, area: Rect, state: &AppStor
     lines.push(Line::from(""));
 
     for (i, method) in state.available_install_methods.iter().enumerate() {
+        hits::row(hits::line(inner, lines.len()), Target::Store(StoreTap::InstallMethod(i)));
         let selected = i == state.install_location_cursor;
         let failed = state.install_dialog_failed.contains(method);
         let style = match (selected, failed) {

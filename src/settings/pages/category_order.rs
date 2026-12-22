@@ -84,6 +84,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, edit
         } else {
             Style::default().fg(Color::White)
         };
+        super::hit_row(area, lines.len(), i, None);
         let suffix = if moving { "  ← moving" } else { "" };
         lines.push(Line::from(vec![
             Span::styled(format!("{}{:>2}. {:<24}", prefix, i + 1, name), style),

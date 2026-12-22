@@ -26,6 +26,7 @@ const DEVICE_SPECIFIC: &[&str] = &[
     "task_manager.nvidia_stats",
     "task_manager.startup_apps",
     "task_manager.startup_modes",
+    "touch.mode",
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

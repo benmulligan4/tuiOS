@@ -4,6 +4,7 @@
 /// (all live graphs), Network (traffic, latency, Wi-Fi) and Startup (apps launched
 /// in the background at boot).
 
+use crossterm::event::{KeyCode, KeyEvent};
 use ratatui::{
     buffer::Buffer,
     layout::{Alignment, Constraint, Direction, Layout, Margin, Rect},
@@ -13,6 +14,7 @@ use ratatui::{
     Frame,
 };
 
+use crate::touch::hits::{self, key, Scroll, Target, TmTap};
 use crate::tuios::models::TuiosState;
 use crate::tuios::sessions::{Body, Kind, Phase, Session, SessionId, Sessions};
 
@@ -94,6 +96,7 @@ fn render_tabs(frame: &mut Frame, area: Rect, tm: &TaskManagerState, sessions: &
         spans.push(Span::styled("│", Style::default().fg(Color::DarkGray)));
     }
     spans.pop();
+    hits::spans(area, 0, &spans, |i| (i % 2 == 1).then_some(Target::Tm(TmTap::Tab(i / 2))));
     frame.render_widget(Paragraph::new(Line::from(spans)), area);
 
     // A one-line health summary on the right, visible from every tab
@@ -111,9 +114,61 @@ fn render_tabs(frame: &mut Frame, area: Rect, tm: &TaskManagerState, sessions: &
     }
 }
 
+/// The letter shortcuts, as buttons for a touchscreen.
+fn footer_buttons(tm: &TaskManagerState, style_name: &str, window: &str) -> Vec<(String, KeyEvent)> {
+    let ch = |c: char| key(KeyCode::Char(c));
+    if tm.viewer.is_some() {
+        return vec![
+            ("Close".into(), ch('q')),
+            ("Oldest".into(), key(KeyCode::Home)),
+            ("Latest".into(), key(KeyCode::End)),
+        ];
+    }
+    let graphs = || {
+        vec![
+            (format!("Graph: {}", style_name), ch('g')),
+            ("Shorter".into(), ch('-')),
+            (format!("Longer than {}", window), ch('+')),
+        ]
+    };
+    match tm.tab {
+        Tab::Apps => vec![
+            (format!("Sort: {}", tm.sort.label()), ch('o')),
+            (format!("Filter: {}", tm.filter.label()), ch('f')),
+            ("End all".into(), ch('x')),
+        ],
+        Tab::Performance => graphs(),
+        Tab::Network => {
+            let mut all = graphs();
+            all.push(("Public IP".into(), ch('r')));
+            all
+        }
+        Tab::Startup => Vec::new(),
+    }
+}
+
 fn render_footer(frame: &mut Frame, area: Rect, tm: &TaskManagerState, line: bool) {
     let style_name = if line { "Line" } else { "Sparkline" };
     let window = graphs::short_duration(tm.window_secs());
+    if hits::active() {
+        let buttons = footer_buttons(tm, style_name, &window);
+        let mut spans = vec![Span::raw(" ")];
+        for (label, _) in &buttons {
+            spans.push(Span::styled(format!(" {} ", label), Style::default().fg(Color::White).bg(Color::Indexed(238))));
+            spans.push(Span::raw("  "));
+        }
+        if buttons.is_empty() {
+            spans.push(Span::styled(
+                "Tap an app to turn it on or off, or tap where it opens to change that",
+                Style::default().fg(Color::DarkGray),
+            ));
+        }
+        hits::spans(area, 0, &spans, |i| {
+            (i % 2 == 1).then(|| buttons.get(i / 2)).flatten().map(|(_, key)| Target::Key(*key))
+        });
+        frame.render_widget(Paragraph::new(Line::from(spans)), area);
+        return;
+    }
     let hint = if tm.viewer.is_some() {
         "↑↓ scroll · PgUp/PgDn page · Home/End · q close".to_string()
     } else if tm.focus == Focus::Tabs {
@@ -254,10 +309,12 @@ fn render_list(
     let visible = inner.height as usize - 1;
     tm.list_height = visible;
     let scroll = sel.saturating_sub(visible.saturating_sub(1));
+    hits::scroll(area, Scroll::TmList(hits::List { first: scroll, visible, total: rows.len() }));
     let m = metrics::read();
 
     for (i, row) in rows.iter().enumerate().skip(scroll).take(visible) {
         let selected = i == sel;
+        hits::row(hits::line(inner, lines.len()), Target::Tm(TmTap::Row(i)));
         let line = match row {
             RowId::Shell => {
                 let usage = m.procs.get(&m.self_pid).copied();
@@ -562,6 +619,8 @@ fn render_session_details(
                 Style::default().fg(Color::White)
             };
             let prefix = if selected { " » " } else { "   " };
+            let row = Rect { y: actions_top + lines.len() as u16, height: 1, ..area }.intersection(area);
+            hits::button(row, Target::Tm(TmTap::Action(i)));
             lines.push(Line::from(Span::styled(format!("{}{}", prefix, action.label(s)), style)));
         }
         frame.render_widget(
@@ -616,7 +675,15 @@ fn render_startup(frame: &mut Frame, area: Rect, tm: &TaskManagerState, look: &L
     let visible = (inner.height as usize).saturating_sub(lines.len());
     let scroll = tm.startup_cursor.saturating_sub(visible.saturating_sub(1));
     let name_w = (inner.width as usize).saturating_sub(38).max(10);
+    hits::scroll(area, Scroll::TmStartup(hits::List { first: scroll, visible, total: tm.startup_rows.len() }));
     for (i, row) in tm.startup_rows.iter().enumerate().skip(scroll).take(visible) {
+        let tap = hits::line(inner, lines.len());
+        hits::row(tap, Target::Tm(TmTap::StartupRow(i)));
+        if !row.builtin {
+            // " [✓] " + name + " " + kind, then where it opens
+            let mode = Rect { x: tap.x + 5 + name_w as u16 + 12, width: 16, ..tap }.intersection(tap);
+            hits::button(mode, Target::Tm(TmTap::StartupMode(i)));
+        }
         let on = enabled.contains(&row.action);
         let selected = i == tm.startup_cursor;
         let style = row_style(selected, focused, look, Color::White);
@@ -658,6 +725,7 @@ fn render_confirm(frame: &mut Frame, area: Rect, tm: &TaskManagerState, sessions
         width,
         height,
     };
+    hits::dialog(area, rect);
     frame.render_widget(Clear, rect);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -688,11 +756,13 @@ fn render_confirm(frame: &mut Frame, area: Rect, tm: &TaskManagerState, sessions
             Span::styled(format!(" {} ", text), Style::default().fg(Color::White))
         }
     };
-    lines.push(Line::from(vec![
+    let buttons = vec![
         button("Cancel", tm.confirm_cursor == 0, Color::Gray),
         Span::raw("   "),
         button("End All", tm.confirm_cursor == 1, Color::Red),
-    ]));
+    ];
+    hits::spans(inner, lines.len(), &buttons, |i| (i != 1).then_some(Target::Tm(TmTap::Confirm(i / 2))));
+    lines.push(Line::from(buttons));
     frame.render_widget(Paragraph::new(lines), inner);
 }
 
@@ -703,6 +773,7 @@ fn render_viewer(frame: &mut Frame, area: Rect, sessions: &mut Sessions, id: Ses
         frame.render_widget(Paragraph::new(" This app has no output to show."), area);
         return;
     };
+    hits::scroll(area, Scroll::TmViewer);
     let (offset, max) = pty.scroll_info();
     let title = if offset > 0 {
         format!(" Output — {} · {} / {} lines back ", label, offset, max)

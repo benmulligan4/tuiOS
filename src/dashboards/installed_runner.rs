@@ -10,7 +10,7 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex};
 use std::thread;
 
-use crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use crossterm::event::{KeyCode, KeyEvent, KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use ratatui::{
     buffer::Buffer,
@@ -19,9 +19,10 @@ use ratatui::{
     widgets::{Block, Borders},
     Frame,
 };
-use vt100::Parser;
+use vt100::{MouseProtocolEncoding, MouseProtocolMode, Parser};
 
 use super::super::tuios::models::Action;
+use crate::touch::hits;
 
 /// Manages a running installed app or dashboard subprocess.
 pub struct InstalledDashboard {
@@ -219,6 +220,8 @@ impl InstalledDashboard {
             self.resize_if_needed(inner.width, inner.height);
         }
         self.draw_screen(frame.buffer_mut(), inner);
+        hits::area(inner, hits::Target::Pty);
+        hits::scroll(inner, hits::Scroll::Pty);
     }
 
     /// Copy the virtual screen 1:1 into `area` of `buf`, clipping at its edges.
@@ -342,6 +345,41 @@ impl InstalledDashboard {
         let _ = self.writer.write_all(&bytes);
     }
 
+    // ── Mouse and touch ──────────────────────────────────────────────────
+
+    /// The app asked its terminal for mouse reports.
+    pub fn wants_mouse(&self) -> bool {
+        self.parser.lock().is_ok_and(|p| p.screen().mouse_protocol_mode() != MouseProtocolMode::None)
+    }
+
+    /// Pass on a mouse event at `col`, `row` of the app's own screen, in the format it
+    /// asked for.
+    pub fn send_mouse(&mut self, ev: &MouseEvent, col: u16, row: u16) {
+        let Ok((mode, encoding)) =
+            self.parser.lock().map(|p| (p.screen().mouse_protocol_mode(), p.screen().mouse_protocol_encoding()))
+        else {
+            return;
+        };
+        if let Some(bytes) = encode_mouse(ev.kind, col, row, mode, encoding) {
+            let _ = self.writer.write_all(&bytes);
+            let _ = self.writer.flush();
+        }
+    }
+
+    /// Scroll an app that knows nothing about mice, the way terminals do: full-screen apps
+    /// get arrow keys, anything else shows its scrollback.
+    pub fn scroll_rows(&mut self, rows: i32) {
+        let full_screen = self.parser.lock().is_ok_and(|p| p.screen().alternate_screen());
+        if !full_screen {
+            self.scroll_by(-rows as isize);
+            return;
+        }
+        let code = if rows > 0 { KeyCode::Down } else { KeyCode::Up };
+        for _ in 0..rows.unsigned_abs() {
+            self.send_key_event(KeyEvent::new(code, KeyModifiers::NONE));
+        }
+    }
+
     /// Send a raw character to the PTY (for passthrough keys).
     #[allow(dead_code)]
     pub fn send_raw(&mut self, ch: char) {
@@ -356,6 +394,56 @@ impl Drop for InstalledDashboard {
         // Closing the master hangs the child up; make sure it really is gone
         self.kill();
     }
+}
+
+/// An xterm mouse report, or None when the app's mode does not cover this event.
+fn encode_mouse(
+    kind: MouseEventKind,
+    col: u16,
+    row: u16,
+    mode: MouseProtocolMode,
+    encoding: MouseProtocolEncoding,
+) -> Option<Vec<u8>> {
+    let button = |b: MouseButton| match b {
+        MouseButton::Left => 0u16,
+        MouseButton::Middle => 1,
+        MouseButton::Right => 2,
+    };
+    let (code, release) = match kind {
+        MouseEventKind::Down(b) => (button(b), false),
+        MouseEventKind::Up(b) => (button(b), true),
+        MouseEventKind::Drag(b) => (button(b) + 32, false),
+        MouseEventKind::ScrollUp => (64, false),
+        MouseEventKind::ScrollDown => (65, false),
+        _ => return None,
+    };
+    let drag = matches!(kind, MouseEventKind::Drag(_));
+    let wanted = match mode {
+        MouseProtocolMode::None => false,
+        MouseProtocolMode::Press => !release && !drag,
+        MouseProtocolMode::PressRelease => !drag,
+        MouseProtocolMode::ButtonMotion | MouseProtocolMode::AnyMotion => true,
+    };
+    if !wanted {
+        return None;
+    }
+    let (x, y) = (col + 1, row + 1);
+    if encoding == MouseProtocolEncoding::Sgr {
+        return Some(format!("\x1b[<{};{};{}{}", code, x, y, if release { 'm' } else { 'M' }).into_bytes());
+    }
+    // The older formats do not say which button was released
+    let code = if release { 3 } else { code };
+    let mut out = b"\x1b[M".to_vec();
+    for value in [code + 32, x + 32, y + 32] {
+        match encoding {
+            MouseProtocolEncoding::Utf8 => {
+                out.extend(char::from_u32(value as u32)?.to_string().into_bytes());
+            }
+            // One byte each, so cells past 223 cannot be reported
+            _ => out.push(u8::try_from(value).ok()?),
+        }
+    }
+    Some(out)
 }
 
 fn cell_style(cell: &vt100::Cell) -> Style {
@@ -389,5 +477,35 @@ fn convert_vt100_color(color: vt100::Color) -> Color {
         vt100::Color::Default => Color::Reset,
         vt100::Color::Idx(i) => Color::Indexed(i),
         vt100::Color::Rgb(r, g, b) => Color::Rgb(r, g, b),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use MouseProtocolEncoding as Enc;
+    use MouseProtocolMode as Mode;
+
+    const DOWN: MouseEventKind = MouseEventKind::Down(MouseButton::Left);
+    const UP: MouseEventKind = MouseEventKind::Up(MouseButton::Left);
+    const DRAG: MouseEventKind = MouseEventKind::Drag(MouseButton::Left);
+
+    #[test]
+    fn mouse_reports_use_the_format_the_app_asked_for() {
+        let encode = |kind, enc| encode_mouse(kind, 4, 9, Mode::ButtonMotion, enc);
+        assert_eq!(encode(DOWN, Enc::Sgr).unwrap(), b"\x1b[<0;5;10M");
+        assert_eq!(encode(UP, Enc::Sgr).unwrap(), b"\x1b[<0;5;10m");
+        assert_eq!(encode(MouseEventKind::ScrollDown, Enc::Sgr).unwrap(), b"\x1b[<65;5;10M");
+        assert_eq!(encode(DOWN, Enc::Default).unwrap(), b"\x1b[M %*");
+        assert_eq!(encode(UP, Enc::Default).unwrap(), b"\x1b[M#%*");
+        assert_eq!(encode_mouse(DOWN, 300, 0, Mode::PressRelease, Enc::Default), None);
+    }
+
+    #[test]
+    fn mouse_reports_the_app_did_not_ask_for_are_dropped() {
+        assert_eq!(encode_mouse(DOWN, 0, 0, Mode::None, Enc::Sgr), None);
+        assert_eq!(encode_mouse(UP, 0, 0, Mode::Press, Enc::Sgr), None);
+        assert_eq!(encode_mouse(DRAG, 0, 0, Mode::PressRelease, Enc::Sgr), None);
+        assert!(encode_mouse(DRAG, 0, 0, Mode::ButtonMotion, Enc::Sgr).is_some());
     }
 }

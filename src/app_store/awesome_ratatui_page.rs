@@ -14,6 +14,7 @@ use serde_json::Value;
 use super::awesome_ratatui_manager::{AwesomeApp, BrowserFocus, BrowserState, RowKind};
 use super::readme_manager::{ReadmeOrigin, ReadmeView};
 use super::state::InstallStatus;
+use crate::touch::hits::{self, Scroll, StoreTap, Target};
 
 /// Index of "Open README" in `build_browser_actions` — always right after Open Repository.
 pub const BROWSER_README_ACTION: usize = 1;
@@ -94,6 +95,7 @@ fn render_app_list(
     readme_button: &str,
 ) {
     let mut lines: Vec<Line> = Vec::new();
+    let tap = |line: usize, target: StoreTap| hits::button(hits::line(area, line), Target::Store(target));
 
     lines.push(Line::from(Span::styled(
         " Awesome Ratatui App Browser",
@@ -137,6 +139,7 @@ fn render_app_list(
     } else {
         format!(" [/] {}", browser.search_query)
     };
+    tap(lines.len(), StoreTap::BrowserSearch);
     lines.push(Line::from(Span::styled(search_text, search_style)));
 
     // Open repo button
@@ -145,6 +148,7 @@ fn render_app_list(
     } else {
         Style::default().fg(Color::White)
     };
+    tap(lines.len(), StoreTap::BrowserRepo);
     lines.push(Line::from(Span::styled(
         " [→] Open Awesome Ratatui Repo",
         repo_style,
@@ -156,6 +160,7 @@ fn render_app_list(
     } else {
         Style::default().fg(Color::White)
     };
+    tap(lines.len(), StoreTap::BrowserReadmes);
     lines.push(Line::from(Span::styled(format!(" {}", readme_button), readme_style)));
 
     // Collapse / expand all categories
@@ -169,6 +174,7 @@ fn render_app_list(
     } else {
         " [▼] Collapse All Categories"
     };
+    tap(lines.len(), StoreTap::BrowserCollapse);
     lines.push(Line::from(Span::styled(collapse_text, collapse_style)));
 
     // Show descriptions toggle
@@ -178,6 +184,7 @@ fn render_app_list(
         Style::default().fg(Color::DarkGray)
     };
     let desc_check = if browser.show_descriptions { "[*]" } else { "[ ]" };
+    tap(lines.len(), StoreTap::BrowserDescriptions);
     lines.push(Line::from(Span::styled(
         format!(" {}  Show Descriptions", desc_check),
         toggle_style,
@@ -197,9 +204,13 @@ fn render_app_list(
 
     let scroll = browser.scroll.min(total.saturating_sub(visible_height));
     let end = (scroll + visible_height).min(total);
+    hits::scroll(area, Scroll::Browser(hits::List { first: scroll, visible: visible_height, total }));
 
     for i in scroll..end {
         let row = &browser.visible_rows[i];
+        if !matches!(row, RowKind::Spacer) {
+            hits::row(hits::line(area, lines.len()), Target::Store(StoreTap::BrowserRow(i)));
+        }
         let is_cursor = i == browser.cursor && browser.focus == BrowserFocus::List;
 
         match row {
@@ -426,6 +437,11 @@ fn render_app_detail(
             _ => accent_style,
         };
         let style = action_button_style(browser.action_cursor == i, color);
+        let width = (action_label.chars().count() as u16 + 6).min(area.width);
+        hits::button(
+            Rect { width, ..hits::line(area, lines.len()) },
+            Target::Store(StoreTap::BrowserAction(i)),
+        );
         lines.push(Line::from(Span::styled(
             format!("  [ {} ]", action_label),
             style,

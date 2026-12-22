@@ -14,6 +14,7 @@ use crate::settings::backup::{self, BackupInfo, BackupKind, ImportPlan};
 use crate::settings::persistence;
 use crate::settings::state::{SettingsState, SubPage};
 use crate::tuios::models::Action;
+use crate::touch::hits::{self, Scroll, Target};
 use crate::utilities::onscreen_keyboard::{OnScreenKeyboard, OskResult};
 
 const LABEL_MAX: usize = 32;
@@ -88,6 +89,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) {
         .iter()
         .enumerate()
         .map(|(i, row)| {
+            super::hit_row(area, i, i, None);
             let prefix = if i == cursor { "  » " } else { "    " };
             Line::from(Span::styled(format!("{}{}", prefix, row_label(*row)), row_style(i == cursor)))
         })
@@ -145,8 +147,10 @@ pub fn render_list(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) 
         let visible = (area.height as usize).saturating_sub(2).max(1);
         let scroll = cursor.saturating_sub(visible - 1).min(ui.list.len().saturating_sub(1));
         let title_w = (area.width as usize).saturating_sub(8).min(40);
+        hits::scroll(area, Scroll::Backups(hits::List { first: scroll, visible, total: ui.list.len() }));
         for (i, info) in ui.list.iter().enumerate().skip(scroll).take(visible) {
             let selected = i == cursor;
+            super::hit_row(area, lines.len(), i, None);
             let prefix = if selected { "  » " } else { "    " };
             let (title, details) = list_row(info);
             let title: String = title.chars().take(title_w).collect();
@@ -171,7 +175,10 @@ pub fn render_list(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) 
                     Line::from(Span::styled(format!("{}{}", prefix, label), row_style(i == *cursor)))
                 })
                 .collect();
-            popup(frame, area, &format!(" {} ", title), lines, 36, Color::Cyan);
+            let inner = popup(frame, area, &format!(" {} ", title), lines, 36, Color::Cyan);
+            for i in 0..MENU.len() {
+                hits::button(hits::line(inner, i), Target::SettingsDialog(i));
+            }
         }
         Some(Dialog::ConfirmDelete { index, cursor }) => {
             let name = ui.list.get(*index).map(|i| i.file_name()).unwrap_or_default();
@@ -181,7 +188,10 @@ pub fn render_list(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) 
                 Line::from(""),
                 buttons(&["Delete", "Cancel"], *cursor),
             ];
-            popup(frame, area, " Delete Backup ", lines, 60, Color::Red);
+            let last = lines.len() - 1;
+            let row = lines[last].clone();
+            let inner = popup(frame, area, " Delete Backup ", lines, 60, Color::Red);
+            hit_buttons(inner, last, &row);
         }
         Some(Dialog::Preview { plan, scroll, cursor }) => render_preview(frame, area, plan, *scroll, *cursor),
         Some(Dialog::ConfirmQueue { plan, cursor }) => {
@@ -206,7 +216,10 @@ pub fn render_list(frame: &mut Frame, area: Rect, cursor: usize, ui: &BackupUi) 
             }
             lines.push(Line::from(""));
             lines.push(buttons(&[&format!("Import & Queue {}", n), "Settings Only", "Back"], *cursor));
-            popup(frame, area, " Reinstall Missing Apps? ", lines, 66, Color::Yellow);
+            let last = lines.len() - 1;
+            let row = lines[last].clone();
+            let inner = popup(frame, area, " Reinstall Missing Apps? ", lines, 66, Color::Yellow);
+            hit_buttons(inner, last, &row);
         }
         _ => {}
     }
@@ -226,8 +239,13 @@ fn buttons(labels: &[&str], cursor: usize) -> Line<'static> {
     Line::from(spans)
 }
 
-/// A centred box over `area`, sized to its content.
-fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u16, colour: Color) {
+/// Make the labels of a `buttons` line tappable.
+fn hit_buttons(area: Rect, line: usize, row: &Line) {
+    hits::spans(area, line, &row.spans, |i| (i % 2 == 0).then_some(Target::SettingsDialog(i / 2)));
+}
+
+/// A centred box over `area`, sized to its content. Returns the area inside it.
+fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u16, colour: Color) -> Rect {
     let width = width.min(area.width);
     let height = (lines.len() as u16 + 2).min(area.height);
     let rect = Rect {
@@ -236,6 +254,7 @@ fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u1
         width,
         height,
     };
+    hits::dialog(area, rect);
     frame.render_widget(Clear, rect);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -245,6 +264,7 @@ fn popup(frame: &mut Frame, area: Rect, title: &str, lines: Vec<Line>, width: u1
     let inner = block.inner(rect).inner(Margin { horizontal: 1, vertical: 0 });
     frame.render_widget(block, rect);
     frame.render_widget(Paragraph::new(lines), inner);
+    inner
 }
 
 fn render_label(frame: &mut Frame, area: Rect, text: &str, osk: &OnScreenKeyboard) {
@@ -262,7 +282,7 @@ fn render_label(frame: &mut Frame, area: Rect, text: &str, osk: &OnScreenKeyboar
     } else {
         "Type a label · Enter export · Esc cancel"
     };
-    let lines = vec![
+    let mut lines = vec![
         Line::from(Span::styled("Label (optional):", Style::default().fg(Color::White))),
         Line::from(vec![
             Span::styled(text.to_string(), Style::default().fg(Color::Yellow)),
@@ -271,7 +291,18 @@ fn render_label(frame: &mut Frame, area: Rect, text: &str, osk: &OnScreenKeyboar
         Line::from(""),
         Line::from(Span::styled(hint, dim())),
     ];
-    popup(frame, top, " Export Settings ", lines, 60, Color::Cyan);
+    if !hits::active() {
+        popup(frame, top, " Export Settings ", lines, 60, Color::Cyan);
+    } else {
+        let last = lines.len() - 1;
+        lines[last] = buttons(&["Export", "Cancel"], 0);
+        let row = lines[last].clone();
+        let inner = popup(frame, top, " Export Settings ", lines, 60, Color::Cyan);
+        hit_buttons(inner, last, &row);
+        if crate::touch::config::has_soft_keyboard() {
+            hits::button(hits::line(inner, 1), Target::Bar(crate::touch::bar::BarButton::Keyboard));
+        }
+    }
     if let Some(rect) = osk_area {
         frame.render_widget(Clear, rect);
         osk.render(frame, rect);
@@ -359,6 +390,8 @@ fn preview_lines(plan: &ImportPlan) -> Vec<Line<'static>> {
 }
 
 fn render_preview(frame: &mut Frame, area: Rect, plan: &ImportPlan, scroll: usize, cursor: usize) {
+    hits::overlay(area, Target::Nothing);
+    hits::scroll(area, Scroll::SettingsDialog);
     frame.render_widget(Clear, area);
     let block = Block::default()
         .borders(Borders::ALL)
@@ -378,7 +411,9 @@ fn render_preview(frame: &mut Frame, area: Rect, plan: &ImportPlan, scroll: usiz
     frame.render_widget(Paragraph::new(shown), rows[0]);
     let hint = if max_scroll > 0 { "↑↓ scroll · ←→ choose · Enter confirm" } else { "←→ choose · Enter confirm" };
     frame.render_widget(Paragraph::new(Span::styled(hint, dim())), rows[1]);
-    frame.render_widget(Paragraph::new(buttons(&["Import", "Cancel"], cursor)), rows[2]);
+    let row = buttons(&["Import", "Cancel"], cursor);
+    hit_buttons(rows[2], 0, &row);
+    frame.render_widget(Paragraph::new(row), rows[2]);
 }
 
 // ── Keys ─────────────────────────────────────────────────────────────────────
@@ -556,6 +591,39 @@ pub fn handle_dialog(action: Action, ss: &mut SettingsState) -> Option<String> {
             None
         }
     }
+}
+
+// ── Touch ────────────────────────────────────────────────────────────────────
+
+/// Point the open dialog at its button (or menu row) `i`, ready for Enter.
+pub fn select_button(ss: &mut SettingsState, i: usize) {
+    match ss.backup.dialog.as_mut() {
+        Some(Dialog::Label { .. }) => {
+            // Enter now means "export" rather than "press the key under the cursor"
+            ss.backup.osk.hide();
+            if i != 0 {
+                ss.backup.dialog = None;
+            }
+        }
+        Some(
+            Dialog::Menu { cursor, .. }
+            | Dialog::ConfirmDelete { cursor, .. }
+            | Dialog::Preview { cursor, .. }
+            | Dialog::ConfirmQueue { cursor, .. },
+        ) => *cursor = i,
+        None => {}
+    }
+}
+
+pub fn scroll_preview(ss: &mut SettingsState, rows: isize) {
+    if let Some(Dialog::Preview { plan, scroll, .. }) = ss.backup.dialog.as_mut() {
+        *scroll = scroll.saturating_add_signed(rows).min(preview_lines(plan).len());
+    }
+}
+
+/// True for the "Restore tuiOS Settings to Default" row.
+pub fn resets_everything(row: usize) -> bool {
+    matches!(ROWS.get(row), Some(Row::RestoreDefaults))
 }
 
 /// Raw keys while a dialog is open: Esc closes it, and typing a label without the

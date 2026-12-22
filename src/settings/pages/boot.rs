@@ -156,6 +156,7 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, edit
         } else {
             value_style
         };
+        super::hit_row(area, lines.len(), i, (is_active && editing && row.cycles()).then_some(22));
         if is_active && editing && row.cycles() {
             lines.push(Line::from(vec![
                 Span::styled(format!("{}{:<22}", prefix, label), style),
