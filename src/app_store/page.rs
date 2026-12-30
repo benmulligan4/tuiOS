@@ -1331,7 +1331,13 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
     let (title, msg, accent) = match confirm {
         ConfirmAction::ClearQueue => (
             " Clear Install Queue ",
-            "Clear finished jobs and cancel everything still pending?".to_string(),
+            match state.queue.running().filter(|i| i.op.is_install()) {
+                Some(item) => format!(
+                    "Stop installing {}, cancel everything still pending and clear finished jobs?",
+                    item.label
+                ),
+                None => "Clear finished jobs and cancel everything still pending?".to_string(),
+            },
             Color::Yellow,
         ),
         ConfirmAction::UninstallChoose(n) => {

@@ -2049,19 +2049,21 @@ fn handle_appstore_key(
                     if ss.confirm_cursor == 0 {
                         let cleared = ss.queue.clear_finished();
                         let pending = ss.queue.cancel_all_pending();
+                        let stopping = ss.queue.clear_running_install();
                         ss.viewing_item = None;
                         ss.queue.item_focused = false;
                         if ss.queue.is_empty() {
                             ss.focus = AppStoreFocus::RightPane;
                             ss.in_right_actions = true;
                         }
-                        state.popup = Some((
-                            format!(
-                                "Cleared {} finished job(s), cancelled {} pending",
-                                cleared, pending
-                            ),
-                            Instant::now(),
-                        ));
+                        let mut msg =
+                            format!("Cleared {} finished job(s), cancelled {} pending", cleared, pending);
+                        if let Some(label) = stopping {
+                            msg.push_str(&format!(", stopping the install of {}", label));
+                        } else if let Some(item) = ss.queue.running() {
+                            msg.push_str(&format!(". {} {} will still finish", item.op.verb(), item.label));
+                        }
+                        state.popup = Some((msg, Instant::now()));
                     }
                     state.app_store.confirm_cursor = 0;
                     return;
@@ -3298,8 +3300,11 @@ fn finish_queue_item(
         };
         item.push_log(verdict);
     }
+    if cancelled && state.app_store.queue.items[idx].clear_when_stopped {
+        state.app_store.queue.items.remove(idx);
+    }
     // Cancel is no longer among the row's options
-    state.app_store.queue.clamp_option_cursor();
+    state.app_store.queue.clamp_cursor();
 
     state.app_store.install_statuses = app_store::actions::refresh_all_statuses(registered_apps);
     state.app_store.recompute_app_list_keeping_selection(registered_apps);
@@ -5252,6 +5257,33 @@ mod tests {
         assert_eq!(press(Action::Enter).0, AppStoreFocus::Terminal);
         assert_eq!(press(Action::Right), (AppStoreFocus::Queue, false, 0));
         assert_eq!(press(Action::Down), (AppStoreFocus::Queue, false, 1));
+    }
+
+    #[test]
+    fn clearing_the_queue_stops_the_running_install_and_drops_its_row() {
+        use crate::app_store::state::ConfirmAction;
+
+        let clear = |op, succeeded: bool| {
+            let mut state = TuiosState::new(String::new());
+            for key in ["no-such-app-1", "no-such-app-2"] {
+                state.app_store.queue.enqueue(key, key, op).unwrap();
+            }
+            state.app_store.queue.start_next().unwrap();
+            state.app_store.confirm_dialog = Some(ConfirmAction::ClearQueue);
+            handle_appstore_key(Action::Enter, &mut state, &Default::default());
+
+            // Only the running job is left, until it has stopped
+            assert_eq!(state.app_store.queue.items.len(), 1);
+            let cancelling = state.app_store.queue.items[0].is_cancelling();
+            state.app_store.thread_success.store(succeeded, std::sync::atomic::Ordering::Relaxed);
+            finish_queue_item(&mut state, &mut Default::default());
+            (cancelling, state.app_store.queue.items.first().map(|i| i.status))
+        };
+        let install = QueueOp::Install(InstallLocation::Global);
+        assert_eq!(clear(install, false), (true, None));
+        // Installed before it could be stopped: the row stays to say so
+        assert_eq!(clear(install, true), (true, Some(QueueStatus::Done)));
+        assert_eq!(clear(QueueOp::DownloadReadmes, true), (false, Some(QueueStatus::Done)));
     }
 
     #[test]

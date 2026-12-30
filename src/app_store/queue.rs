@@ -158,6 +158,8 @@ pub struct QueueItem {
     pub summarised: bool,
     /// Set to ask the running job to stop. Shared with its background thread.
     pub cancel: Arc<AtomicBool>,
+    /// The queue was cleared while this was running, so its row goes once it has stopped.
+    pub clear_when_stopped: bool,
 }
 
 impl QueueItem {
@@ -293,6 +295,7 @@ impl InstallQueue {
             note: None,
             summarised: false,
             cancel: Arc::default(),
+            clear_when_stopped: false,
         });
         Ok(id)
     }
@@ -430,6 +433,15 @@ impl InstallQueue {
         self.item_focused = false;
         self.clamp_cursor();
         before - self.items.len()
+    }
+
+    /// Stop the running install, if there is one, and drop its row once it has stopped.
+    /// Returns its label.
+    pub fn clear_running_install(&mut self) -> Option<String> {
+        let item = self.running_mut().filter(|i| i.op.is_install())?;
+        item.cancel.store(true, Ordering::Relaxed);
+        item.clear_when_stopped = true;
+        Some(item.label.clone())
     }
 
     pub fn clear_finished(&mut self) -> usize {
