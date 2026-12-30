@@ -2143,7 +2143,7 @@ fn handle_appstore_key(
                     let known = registered_apps.contains_key(&key)
                         || registry::load_registered_apps().contains_key(&key);
                     if known {
-                        // The failed row only goes once its replacement is queued
+                        // The old row only goes once its replacement is queued
                         if let Some(rid) = retry_id {
                             if let Some(pos) =
                                 state.app_store.queue.items.iter().position(|i| i.id == rid)
@@ -2659,7 +2659,7 @@ fn handle_appstore_key(
     }
 }
 
-/// Retry a failed queue job. A failed install reopens the location picker so the
+/// Retry a failed or cancelled queue job. An install reopens the location picker so the
 /// user can choose a different source; uninstalls just go back on the queue as-is.
 fn start_queue_retry(
     state: &mut TuiosState,
@@ -2672,8 +2672,8 @@ fn start_queue_retry(
         Some(i) => (i.id, i.key.clone(), i.op, i.status),
         None => return,
     };
-    if status != QueueStatus::Failed {
-        state.popup = Some(("Only failed jobs can be retried".to_string(), Instant::now()));
+    if !status.can_retry() {
+        state.popup = Some(("Only failed or cancelled jobs can be retried".to_string(), Instant::now()));
         return;
     }
 
@@ -2701,11 +2701,16 @@ fn start_queue_retry(
     let methods = app_store::actions::retry_install_methods(&meta);
     let failed = app_store::actions::failed_install_methods(&meta);
 
+    let cancelled = status == QueueStatus::Cancelled;
     let ss = &mut state.app_store;
-    ss.install_location_cursor = methods.iter().position(|m| !failed.contains(m)).unwrap_or(0);
+    // A cancelled source may still work, so offer it again first
+    ss.install_location_cursor = methods
+        .iter()
+        .position(|m| if cancelled { *m == location } else { !failed.contains(m) })
+        .unwrap_or(0);
     ss.available_install_methods = methods;
     ss.install_dialog_failed = failed;
-    ss.install_dialog_note = Some(format!("✗ {} failed last time", location.label()));
+    ss.install_dialog_note = (!cancelled).then(|| format!("✗ {} failed last time", location.label()));
     ss.pending_install_key = Some(key);
     ss.retry_item_id = Some(id);
     ss.queue.item_focused = false;
@@ -3077,7 +3082,9 @@ fn start_queue_item(
     let ok_flag = state.app_store.thread_success.clone();
     let warning = state.app_store.thread_warning.clone();
 
+    let mut cancel = std::sync::Arc::default();
     if let Some(item) = state.app_store.queue.item_by_id_mut(id) {
+        cancel = item.cancel.clone();
         item.push_log(format!(
             "▸ {}ing {} {} {}",
             op.verb(),
@@ -3094,7 +3101,7 @@ fn start_queue_item(
                 key,
                 op.target_label()
             ));
-            app_store::actions::spawn_install(location, &key, &meta, output, done, ok_flag);
+            app_store::actions::spawn_install(location, &key, &meta, output, done, ok_flag, cancel);
         }
         QueueOp::Uninstall { path, downloads } => {
             let package = app_store::actions::resolve_package_name(&key, &meta);
@@ -3141,6 +3148,8 @@ fn finish_queue_item(
         .app_store
         .thread_success
         .load(std::sync::atomic::Ordering::Relaxed);
+    // An install that got finished before it could be stopped still counts as installed
+    let cancelled = !succeeded && state.app_store.queue.items[idx].is_cancelling();
     let warning = state
         .app_store
         .thread_warning
@@ -3229,6 +3238,9 @@ fn finish_queue_item(
                     }
                 }
                 state.app_store.failed_installs.remove(&key);
+            } else if cancelled {
+                // Nothing went wrong with this install method, so it stays on offer
+                logging::info(&format!("App Store: install of {} cancelled ({})", key, op.target_label()));
             } else {
                 logging::error(&format!("App Store: install failed for {}", key));
                 state.app_store.failed_installs.insert(key.clone());
@@ -3271,7 +3283,11 @@ fn finish_queue_item(
 
     if let Some(item) = state.app_store.queue.item_by_id_mut(id) {
         item.extend_log(log_extra);
-        item.status = if succeeded { QueueStatus::Done } else { QueueStatus::Failed };
+        item.status = match (succeeded, cancelled) {
+            (true, _) => QueueStatus::Done,
+            (false, true) => QueueStatus::Cancelled,
+            (false, false) => QueueStatus::Failed,
+        };
         // A locked-file warning is a partial success worth surfacing on the row
         if succeeded && warning.is_some() {
             item.note = warning.clone();
@@ -3280,11 +3296,15 @@ fn finish_queue_item(
         }
         let verdict = if succeeded {
             format!("✓ {} {} complete", op.verb(), label)
+        } else if cancelled {
+            format!("⊘ {} {} cancelled", op.verb(), label)
         } else {
             format!("✗ {} {} failed", op.verb(), label)
         };
         item.push_log(verdict);
     }
+    // Cancel is no longer among the row's options
+    state.app_store.queue.clamp_option_cursor();
 
     state.app_store.install_statuses = app_store::actions::refresh_all_statuses(registered_apps);
     state.app_store.recompute_app_list_keeping_selection(registered_apps);
@@ -5074,6 +5094,7 @@ fn run_app() -> Exit {
     if let Some(job) = state.settings.dev.job.as_ref().filter(|j| j.is_running()) {
         job.cancel_and_wait();
     }
+    state.app_store.stop_install_and_wait();
 
     // Embedded apps die with tuiOS; apps in their own windows carry on
     sessions.shutdown_all();
@@ -5212,4 +5233,33 @@ fn render_exit_confirm(frame: &mut Frame, area: Rect, state: &TuiosState) {
     hits::spans(inner, lines.len(), &buttons, |i| (i != 1).then_some(hits::Target::ExitConfirm(i / 2)));
     lines.push(Line::from(buttons));
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_store::queue::{QueueOp, QueueStatus};
+    use crate::app_store::state::InstallLocation;
+
+    #[test]
+    fn a_cancelled_install_is_not_treated_as_a_failed_one() {
+        // Not a registered app, so nothing is written to the config files
+        let key = "no-such-app-for-this-test";
+        let finish = |cancel: bool, succeeded: bool| {
+            let mut state = TuiosState::new(String::new());
+            let queue = &mut state.app_store.queue;
+            queue.enqueue(key, "App", QueueOp::Install(InstallLocation::Global)).unwrap();
+            queue.start_next().unwrap();
+            if cancel {
+                queue.cancel(0).unwrap();
+            }
+            state.app_store.thread_success.store(succeeded, std::sync::atomic::Ordering::Relaxed);
+            finish_queue_item(&mut state, &mut Default::default());
+            (state.app_store.queue.items[0].status, state.app_store.failed_installs.contains(key))
+        };
+        assert_eq!(finish(true, false), (QueueStatus::Cancelled, false));
+        assert_eq!(finish(false, false), (QueueStatus::Failed, true));
+        // Cancelled too late: it is installed, so say so
+        assert_eq!(finish(true, true), (QueueStatus::Done, false));
+    }
 }

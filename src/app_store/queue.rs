@@ -3,6 +3,9 @@
 /// Jobs run one at a time. Each item keeps its own captured terminal output so the
 /// user can select a finished job and re-read what happened.
 
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+
 use super::state::InstallLocation;
 
 /// Per-item log cap. Long `cargo build` runs can produce tens of thousands of
@@ -107,6 +110,8 @@ pub enum QueueStatus {
     Running,
     Done,
     Failed,
+    /// Stopped by the user part way through.
+    Cancelled,
 }
 
 impl QueueStatus {
@@ -116,6 +121,7 @@ impl QueueStatus {
             QueueStatus::Running => "running",
             QueueStatus::Done => "done",
             QueueStatus::Failed => "failed",
+            QueueStatus::Cancelled => "cancelled",
         }
     }
 
@@ -125,11 +131,16 @@ impl QueueStatus {
             QueueStatus::Running => "▸",
             QueueStatus::Done => "✓",
             QueueStatus::Failed => "✗",
+            QueueStatus::Cancelled => "⊘",
         }
     }
 
     pub fn is_finished(&self) -> bool {
-        matches!(self, QueueStatus::Done | QueueStatus::Failed)
+        matches!(self, QueueStatus::Done | QueueStatus::Failed | QueueStatus::Cancelled)
+    }
+
+    pub fn can_retry(&self) -> bool {
+        matches!(self, QueueStatus::Failed | QueueStatus::Cancelled)
     }
 }
 
@@ -145,9 +156,34 @@ pub struct QueueItem {
     pub note: Option<String>,
     /// Already included in a drain summary, so the next summary skips it.
     pub summarised: bool,
+    /// Set to ask the running job to stop. Shared with its background thread.
+    pub cancel: Arc<AtomicBool>,
 }
 
 impl QueueItem {
+    /// Asked to stop, but its process hasn't gone yet.
+    pub fn is_cancelling(&self) -> bool {
+        self.status == QueueStatus::Running && self.cancel.load(Ordering::Relaxed)
+    }
+
+    pub fn status_label(&self) -> &'static str {
+        if self.is_cancelling() { "cancelling…" } else { self.status.label() }
+    }
+
+    /// "Installing", or "Cancelling" once it has been asked to stop.
+    pub fn progress_verb(&self) -> String {
+        if self.is_cancelling() { "Cancelling".to_string() } else { format!("{}ing", self.op.verb()) }
+    }
+
+    /// Only installs can be stopped part way: half an uninstall is worse than a whole one.
+    fn can_cancel(&self) -> bool {
+        match self.status {
+            QueueStatus::Pending => true,
+            QueueStatus::Running => self.op.is_install() && !self.is_cancelling(),
+            _ => false,
+        }
+    }
+
     pub fn push_log(&mut self, line: String) {
         self.log.push(line);
         self.trim_log();
@@ -218,10 +254,10 @@ impl InstallQueue {
     pub fn item_actions(&self, index: usize) -> Vec<QueueItemAction> {
         let Some(item) = self.items.get(index) else { return Vec::new() };
         let mut out = vec![QueueItemAction::ViewLog];
-        if item.status == QueueStatus::Failed {
+        if item.status.can_retry() {
             out.push(QueueItemAction::Retry);
         }
-        if item.status == QueueStatus::Pending {
+        if item.can_cancel() {
             out.push(QueueItemAction::Cancel);
         }
         if self.can_move(index, true) {
@@ -256,6 +292,7 @@ impl InstallQueue {
             log: Vec::new(),
             note: None,
             summarised: false,
+            cancel: Arc::default(),
         });
         Ok(id)
     }
@@ -358,7 +395,8 @@ impl InstallQueue {
         Some(self.items[idx].id)
     }
 
-    /// Cancelling drops the job entirely — it never ran, so there is nothing to show.
+    /// A pending job is dropped entirely — it never ran, so there is nothing to show.
+    /// A running install is asked to stop, and keeps its row and log.
     pub fn cancel(&mut self, index: usize) -> Result<String, String> {
         let item = self.items.get(index).ok_or_else(|| "No item selected".to_string())?;
         match item.status {
@@ -369,9 +407,19 @@ impl InstallQueue {
                 self.clamp_cursor();
                 Ok(msg)
             }
-            QueueStatus::Running => {
-                Err("This job has already started and cannot be cancelled".to_string())
+            QueueStatus::Running if item.is_cancelling() => {
+                Err(format!("Already cancelling the install of {}", item.label))
             }
+            QueueStatus::Running if item.can_cancel() => {
+                item.cancel.store(true, Ordering::Relaxed);
+                let msg = format!("Cancelling the install of {}…", item.label);
+                self.clamp_option_cursor();
+                Ok(msg)
+            }
+            QueueStatus::Running => Err(format!(
+                "{} has already started and cannot be cancelled",
+                if item.op == QueueOp::DownloadReadmes { "This download" } else { "This uninstall" }
+            )),
             _ => Err("This job has already finished".to_string()),
         }
     }
@@ -391,14 +439,14 @@ impl InstallQueue {
         before - self.items.len()
     }
 
-    /// Re-queue a failed job at the back of the queue.
+    /// Re-queue a failed or cancelled job at the back of the queue.
     pub fn retry(&mut self, index: usize) -> Result<String, String> {
         let (key, label, op, status) = {
             let item = self.items.get(index).ok_or_else(|| "No item selected".to_string())?;
             (item.key.clone(), item.label.clone(), item.op, item.status)
         };
-        if status != QueueStatus::Failed {
-            return Err("Only failed jobs can be retried".to_string());
+        if !status.can_retry() {
+            return Err("Only failed or cancelled jobs can be retried".to_string());
         }
         self.enqueue(&key, &label, op)?;
         self.items.remove(index);
@@ -453,24 +501,28 @@ impl InstallQueue {
     pub fn take_summary(&mut self) -> Option<String> {
         let mut done = 0;
         let mut failed = 0;
+        let mut cancelled = 0;
         let mut notes: Vec<String> = Vec::new();
         for item in self.items.iter_mut().filter(|i| i.status.is_finished() && !i.summarised) {
             item.summarised = true;
-            if item.status == QueueStatus::Done {
-                done += 1;
-            } else {
-                failed += 1;
-                if let Some(n) = &item.note {
-                    notes.push(format!("{}: {}", item.label, n));
+            match item.status {
+                QueueStatus::Done => done += 1,
+                QueueStatus::Cancelled => cancelled += 1,
+                _ => {
+                    failed += 1;
+                    if let Some(n) = &item.note {
+                        notes.push(format!("{}: {}", item.label, n));
+                    }
                 }
             }
         }
-        if done + failed == 0 {
+        if done + failed + cancelled == 0 {
             return None;
         }
         let mut parts = Vec::new();
         if done > 0 { parts.push(format!("{} succeeded", done)); }
         if failed > 0 { parts.push(format!("{} failed", failed)); }
+        if cancelled > 0 { parts.push(format!("{} cancelled", cancelled)); }
         let mut msg = format!("Install queue finished — {}", parts.join(", "));
         for note in notes.iter().take(2) {
             msg.push_str(&format!("  •  {}", note));
@@ -482,5 +534,59 @@ impl InstallQueue {
 impl Default for InstallQueue {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const INSTALL: QueueOp = QueueOp::Install(InstallLocation::Global);
+
+    fn running(op: QueueOp) -> InstallQueue {
+        let mut q = InstallQueue::new();
+        q.enqueue("a", "A", op).unwrap();
+        q.start_next().unwrap();
+        q
+    }
+
+    #[test]
+    fn cancelling_a_running_install_asks_it_to_stop_once() {
+        let mut q = running(INSTALL);
+        let flag = q.items[0].cancel.clone();
+        assert!(q.item_actions(0).contains(&QueueItemAction::Cancel));
+
+        assert!(q.cancel(0).is_ok());
+        assert!(flag.load(Ordering::Relaxed));
+        // Still running until its process has gone, so nothing else may start
+        assert_eq!(q.items[0].status, QueueStatus::Running);
+        assert_eq!(q.items[0].status_label(), "cancelling…");
+        assert_eq!(q.start_next(), None);
+
+        assert!(!q.item_actions(0).contains(&QueueItemAction::Cancel));
+        assert!(q.cancel(0).is_err());
+    }
+
+    #[test]
+    fn other_running_jobs_cannot_be_cancelled() {
+        for op in [QueueOp::Uninstall { path: true, downloads: false }, QueueOp::DownloadReadmes] {
+            let mut q = running(op);
+            assert!(!q.item_actions(0).contains(&QueueItemAction::Cancel));
+            assert!(q.cancel(0).is_err());
+            assert!(!q.items[0].cancel.load(Ordering::Relaxed));
+        }
+    }
+
+    #[test]
+    fn a_cancelled_install_is_not_summed_up_as_failed_and_can_be_retried() {
+        let mut q = running(INSTALL);
+        q.items[0].status = QueueStatus::Cancelled;
+        assert_eq!(q.take_summary().unwrap(), "Install queue finished — 1 cancelled");
+        assert!(q.item_actions(0).contains(&QueueItemAction::Retry));
+
+        // The new job must not start out cancelled
+        q.items[0].cancel.store(true, Ordering::Relaxed);
+        q.retry(0).unwrap();
+        assert!(!q.items[0].cancel.load(Ordering::Relaxed));
     }
 }

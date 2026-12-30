@@ -999,8 +999,8 @@ fn details_bar_label(state: &AppStoreState, registered: &HashMap<String, Value>)
 fn terminal_bar_label(state: &AppStoreState) -> String {
     match state.queue.running() {
         Some(item) => format!(
-            "Terminal Output — ▸ {}ing {}",
-            item.op.verb(),
+            "Terminal Output — ▸ {} {}",
+            item.progress_verb(),
             item.label
         ),
         None => format!("Terminal Output — {} lines", state.visible_log().len()),
@@ -1038,8 +1038,8 @@ fn render_terminal_panel(
                 .map(|(i, n)| format!("  ({} of {})", i, n))
                 .unwrap_or_default();
             format!(
-                " ▸ {}ing {} {} {}{} ",
-                item.op.verb(),
+                " ▸ {} {} {} {}{} ",
+                item.progress_verb(),
                 item.label,
                 item.op.arrow(),
                 item.op.target_label(),
@@ -1053,7 +1053,7 @@ fn render_terminal_panel(
                 item.label,
                 item.op.arrow(),
                 item.op.target_label(),
-                item.status.label()
+                item.status_label()
             ),
             None => " Terminal Output ".to_string(),
         },
@@ -1225,6 +1225,7 @@ fn render_queue_panel(
             QueueStatus::Running => Color::Yellow,
             QueueStatus::Done => Color::Green,
             QueueStatus::Failed => Color::Red,
+            QueueStatus::Cancelled => Color::Magenta,
         };
         let style = if expanded {
             Style::default().fg(Color::Black).bg(base).add_modifier(Modifier::BOLD)
@@ -1242,7 +1243,7 @@ fn render_queue_panel(
             "{}{} {} {}",
             marker,
             item.status.glyph(),
-            item.op.verb(),
+            if item.is_cancelling() { "Cancelling" } else { item.op.verb() },
             item.label
         );
         let right = format!("{} {} ", item.op.arrow(), item.op.target_label());
@@ -1257,7 +1258,7 @@ fn render_queue_panel(
 
         if expanded {
             lines.push(Line::from(Span::styled(
-                format!("     {} — {}", item.op.destination_phrase(), item.status.label()),
+                format!("     {} — {}", item.op.destination_phrase(), item.status_label()),
                 Style::default().fg(base),
             )));
             if item.status == QueueStatus::Failed {

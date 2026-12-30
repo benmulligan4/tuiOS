@@ -5,10 +5,12 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Arc, Mutex, OnceLock, atomic::{AtomicBool, Ordering}};
 use std::thread;
+use std::time::Duration;
 
 use serde_json::{json, Value};
 
 use super::state::{InstallLocation, InstallStatus};
+use crate::settings::branches;
 use crate::tuios::registry;
 use crate::utilities::logging;
 
@@ -624,7 +626,7 @@ pub fn uninstall_global(
     output: &Arc<Mutex<Vec<String>>>,
 ) -> UninstallOutcome {
     logging::info(&format!("App Store: uninstalling {} from PATH", package));
-    let ok = run_streaming("cargo", &["uninstall", package], output);
+    let ok = run_streaming("cargo", &["uninstall", package], output, &AtomicBool::new(false));
     invalidate_install_cache();
 
     // cargo reports success even when Windows refuses to delete a running exe,
@@ -1233,19 +1235,40 @@ pub fn push_output(buf: &Arc<Mutex<Vec<String>>>, line: String) {
     }
 }
 
-/// Run a command, streaming stdout and stderr line-by-line into the shared buffer.
-fn run_streaming(cmd: &str, args: &[&str], output: &Arc<Mutex<Vec<String>>>) -> bool {
+/// Copy a child's output into the shared buffer, line by line, until it closes.
+fn forward_lines(reader: impl std::io::Read, output: &Arc<Mutex<Vec<String>>>) {
     use std::io::BufRead;
+    for line in std::io::BufReader::new(reader).lines() {
+        if let Ok(l) = line {
+            push_output(output, l);
+        }
+    }
+}
+
+/// Run a command, streaming stdout and stderr line-by-line into the shared buffer.
+/// Setting `cancel` stops it along with everything it started, and returns false.
+fn run_streaming(cmd: &str, args: &[&str], output: &Arc<Mutex<Vec<String>>>, cancel: &AtomicBool) -> bool {
+    let mut command = branches::command(Path::new("."), cmd);
+    command.args(args);
+    stream_command(command, output, cancel)
+}
+
+/// `command` must come from [`branches::command`], so that it can be stopped.
+fn stream_command(mut command: Command, output: &Arc<Mutex<Vec<String>>>, cancel: &AtomicBool) -> bool {
     use std::process::Stdio;
 
-    push_output(output, format!("$ {} {}", cmd, args.join(" ")));
+    // Cancelled between two steps of the same job
+    if cancel.load(Ordering::Relaxed) {
+        return false;
+    }
 
-    let mut child = match Command::new(cmd)
-        .args(args)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-    {
+    let shown: Vec<_> = std::iter::once(command.get_program())
+        .chain(command.get_args())
+        .map(|a| a.to_string_lossy())
+        .collect();
+    push_output(output, format!("$ {}", shown.join(" ")));
+
+    let mut child = match command.stdout(Stdio::piped()).stderr(Stdio::piped()).spawn() {
         Ok(c) => c,
         Err(e) => {
             push_output(output, format!("Error: {}", e));
@@ -1253,46 +1276,79 @@ fn run_streaming(cmd: &str, args: &[&str], output: &Arc<Mutex<Vec<String>>>) -> 
         }
     };
 
-    // Read stderr in a thread (cargo writes progress here)
-    let stderr = child.stderr.take();
-    let out_clone = output.clone();
-    let stderr_handle = thread::spawn(move || {
-        if let Some(stderr) = stderr {
-            let reader = std::io::BufReader::new(stderr);
-            for line in reader.lines() {
-                if let Ok(l) = line {
-                    push_output(&out_clone, l);
-                }
-            }
-        }
-    });
+    // cargo writes its progress to stderr
+    let (stdout, stderr) = (child.stdout.take(), child.stderr.take());
+    let (stdout_buf, stderr_buf) = (output.clone(), output.clone());
+    let readers = [
+        thread::spawn(move || stdout.into_iter().for_each(|s| forward_lines(s, &stdout_buf))),
+        thread::spawn(move || stderr.into_iter().for_each(|s| forward_lines(s, &stderr_buf))),
+    ];
 
-    // Read stdout in main thread
-    if let Some(stdout) = child.stdout.take() {
-        let reader = std::io::BufReader::new(stdout);
-        for line in reader.lines() {
-            if let Ok(l) = line {
-                push_output(output, l);
-            }
+    let status = loop {
+        if cancel.load(Ordering::Relaxed) {
+            branches::kill_tree(&mut child);
+            break child.wait();
+        }
+        match child.try_wait() {
+            Ok(None) => thread::sleep(Duration::from_millis(50)),
+            Ok(Some(status)) => break Ok(status),
+            Err(e) => break Err(e),
+        }
+    };
+    for reader in readers {
+        let _ = reader.join();
+    }
+    status.map(|s| s.success()).unwrap_or(false)
+}
+
+/// Delete a folder that a build was using. The last processes of a build that was just
+/// stopped can hold on to it for a moment.
+fn remove_build_dir(dir: &Path) {
+    for _ in 0..20 {
+        if std::fs::remove_dir_all(dir).is_ok() || !dir.exists() {
+            return;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    logging::warn(&format!("App Store: could not remove {}", dir.display()));
+}
+
+/// Run `cargo install`. Cargo builds in the temp folder and can't tidy up after itself when
+/// it is stopped, so it is given a temp folder of its own that can be deleted for it.
+fn cargo_install(args: &[&str], output: &Arc<Mutex<Vec<String>>>, cancel: &AtomicBool) -> bool {
+    let temp = std::env::temp_dir().join(format!("tuios-install-{}", std::process::id()));
+    let mut command = branches::command(Path::new("."), "cargo");
+    command.arg("install").args(args);
+    if std::fs::create_dir_all(&temp).is_ok() {
+        for var in ["TMPDIR", "TMP", "TEMP"] {
+            command.env(var, &temp);
         }
     }
-
-    let _ = stderr_handle.join();
-    match child.wait() {
-        Ok(status) => status.success(),
-        Err(_) => false,
+    let ok = stream_command(command, output, cancel);
+    if ok || cancel.load(Ordering::Relaxed) {
+        remove_build_dir(&temp);
+    } else {
+        // Cargo keeps what a failed build got done and says where, so only tidy up if empty
+        let _ = std::fs::remove_dir(&temp);
     }
+    ok
 }
 
 /// Spawn install_global in a background thread.
-pub fn spawn_install_global(crate_name: &str, output: Arc<Mutex<Vec<String>>>, done: Arc<AtomicBool>, success: Arc<AtomicBool>) {
+pub fn spawn_install_global(
+    crate_name: &str,
+    output: Arc<Mutex<Vec<String>>>,
+    done: Arc<AtomicBool>,
+    success: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+) {
     let crate_name = crate_name.to_string();
     thread::spawn(move || {
-        let ok = run_streaming("cargo", &["install", &crate_name], &output);
+        let ok = cargo_install(&[&crate_name], &output, &cancel);
         if ok {
             push_output(&output, format!("✓ Successfully installed {}", crate_name));
             success.store(true, Ordering::Relaxed);
-        } else {
+        } else if !cancel.load(Ordering::Relaxed) {
             push_output(&output, format!("✗ Failed to install {}", crate_name));
             logging::error(&format!("App Store: cargo install failed for {}", crate_name));
         }
@@ -1302,14 +1358,20 @@ pub fn spawn_install_global(crate_name: &str, output: Arc<Mutex<Vec<String>>>, d
 }
 
 /// Spawn `cargo install --git <repo>` in a background thread.
-pub fn spawn_install_git(repo_url: &str, output: Arc<Mutex<Vec<String>>>, done: Arc<AtomicBool>, success: Arc<AtomicBool>) {
+pub fn spawn_install_git(
+    repo_url: &str,
+    output: Arc<Mutex<Vec<String>>>,
+    done: Arc<AtomicBool>,
+    success: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+) {
     let repo_url = repo_url.to_string();
     thread::spawn(move || {
-        let ok = run_streaming("cargo", &["install", "--git", &repo_url], &output);
+        let ok = cargo_install(&["--git", &repo_url], &output, &cancel);
         if ok {
             push_output(&output, format!("✓ Successfully installed from {}", repo_url));
             success.store(true, Ordering::Relaxed);
-        } else {
+        } else if !cancel.load(Ordering::Relaxed) {
             push_output(&output, format!("✗ Failed to install from {}", repo_url));
             logging::error(&format!("App Store: cargo install --git failed for {}", repo_url));
         }
@@ -1456,7 +1518,7 @@ pub fn supports_downloads_install(meta: &Value) -> bool {
     install_methods_for(meta).contains(&InstallLocation::Local)
 }
 
-/// Kick off an install in the background for the chosen location.
+/// Kick off an install in the background for the chosen location. Setting `cancel` stops it.
 pub fn spawn_install(
     location: InstallLocation,
     app_key: &str,
@@ -1464,6 +1526,7 @@ pub fn spawn_install(
     output: Arc<Mutex<Vec<String>>>,
     done: Arc<AtomicBool>,
     success: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 ) {
     let repo = meta.get("repository").and_then(|v| v.as_str()).unwrap_or("").to_string();
     let category = meta.get("category").and_then(|v| v.as_str()).unwrap_or("Other").to_string();
@@ -1474,11 +1537,33 @@ pub fn spawn_install(
                 .and_then(|v| v.as_str())
                 .unwrap_or(app_key)
                 .to_string();
-            spawn_install_global(&crate_name, output, done, success);
+            spawn_install_global(&crate_name, output, done, success, cancel);
         }
-        InstallLocation::Git => spawn_install_git(&repo, output, done, success),
-        InstallLocation::Local => spawn_install_local(app_key, &repo, &category, output, done, success),
+        InstallLocation::Git => spawn_install_git(&repo, output, done, success, cancel),
+        InstallLocation::Local => {
+            spawn_install_local(app_key, &repo, &category, output, done, success, cancel)
+        }
     }
+}
+
+/// Bring an earlier download up to date, keeping what it has already built.
+///
+/// Its .git folder was removed after cloning, so it needs a new one first: without its own,
+/// git would act on the tuiOS checkout that downloads/ sits in.
+fn update_clone(dir: &str, repo_url: &str, output: &Arc<Mutex<Vec<String>>>, cancel: &AtomicBool) -> bool {
+    let git_dir = Path::new(dir).join(".git");
+    // Left over from an install that was interrupted, and possibly still locked
+    let _ = std::fs::remove_dir_all(&git_dir);
+    let steps: [&[&str]; 3] = [
+        &["-C", dir, "init", "--quiet"],
+        &["-C", dir, "fetch", "--depth", "1", repo_url, "HEAD"],
+        &["-C", dir, "reset", "--hard", "FETCH_HEAD"],
+    ];
+    let ok = steps.iter().all(|args| run_streaming("git", args, output, cancel));
+    if !ok {
+        let _ = std::fs::remove_dir_all(&git_dir);
+    }
+    ok
 }
 
 /// Spawn install_local in a background thread.
@@ -1489,6 +1574,7 @@ pub fn spawn_install_local(
     output: Arc<Mutex<Vec<String>>>,
     done: Arc<AtomicBool>,
     success: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
 ) {
     let app_key = app_key.to_string();
     let repo_url = repo_url.to_string();
@@ -1500,20 +1586,24 @@ pub fn spawn_install_local(
         let freshly_cloned = !std::path::Path::new(&target_dir).exists();
 
         if !freshly_cloned {
-            push_output(&output, format!("Directory {} already exists, pulling...", target_dir));
-            let ok = run_streaming("git", &["-C", &target_dir, "pull"], &output);
+            push_output(&output, format!("Directory {} already exists, updating...", target_dir));
+            let ok = update_clone(&target_dir, &repo_url, &output, &cancel);
             if !ok {
-                push_output(&output, "✗ Git pull failed.".into());
-                logging::error(&format!("App Store: git pull failed for {}", app_key));
+                if !cancel.load(Ordering::Relaxed) {
+                    push_output(&output, "✗ Git update failed.".into());
+                    logging::error(&format!("App Store: git update failed for {}", app_key));
+                }
                 done.store(true, Ordering::Relaxed);
                 return;
             }
         } else {
-            let ok = run_streaming("git", &["clone", &repo_url, &target_dir], &output);
+            let ok = run_streaming("git", &["clone", &repo_url, &target_dir], &output, &cancel);
             if !ok {
-                push_output(&output, "✗ Git clone failed — cleaning up.".into());
-                logging::error(&format!("App Store: git clone failed for {}", app_key));
-                let _ = std::fs::remove_dir_all(&target_dir);
+                if !cancel.load(Ordering::Relaxed) {
+                    push_output(&output, "✗ Git clone failed — cleaning up.".into());
+                    logging::error(&format!("App Store: git clone failed for {}", app_key));
+                }
+                remove_build_dir(Path::new(&target_dir));
                 done.store(true, Ordering::Relaxed);
                 return;
             }
@@ -1533,15 +1623,17 @@ pub fn spawn_install_local(
 
         // Build with live streaming
         let manifest = format!("{}/Cargo.toml", target_dir);
-        let ok = run_streaming("cargo", &["build", "--release", "--manifest-path", &manifest], &output);
+        let ok = run_streaming("cargo", &["build", "--release", "--manifest-path", &manifest], &output, &cancel);
         if ok {
             push_output(&output, format!("✓ Successfully built {}", app_key));
             success.store(true, Ordering::Relaxed);
         } else {
-            push_output(&output, format!("✗ Build failed for {} — cleaning up.", app_key));
-            logging::error(&format!("App Store: cargo build failed for {}", app_key));
+            if !cancel.load(Ordering::Relaxed) {
+                push_output(&output, format!("✗ Build failed for {} — cleaning up.", app_key));
+                logging::error(&format!("App Store: cargo build failed for {}", app_key));
+            }
             if freshly_cloned {
-                let _ = std::fs::remove_dir_all(&target_dir);
+                remove_build_dir(Path::new(&target_dir));
                 push_output(&output, "Removed partial install directory.".into());
             }
         }
@@ -1617,3 +1709,77 @@ pub fn spawn_uninstall(
     });
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("tuios-actions-{}-{}", name, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn cancelling_stops_a_command_and_everything_it_started() {
+        let output: Arc<Mutex<Vec<String>>> = Arc::default();
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (out, stop) = (output.clone(), cancel.clone());
+        let started = std::time::Instant::now();
+        let job = thread::spawn(move || run_streaming("sh", &["-c", "sleep 30 & echo started; wait"], &out, &stop));
+
+        while !output.lock().unwrap().iter().any(|l| l == "started") {
+            assert!(started.elapsed() < Duration::from_secs(10), "never started");
+            thread::sleep(Duration::from_millis(10));
+        }
+        cancel.store(true, Ordering::Relaxed);
+        // The sleep holds the output open, so this would wait for it if it had survived
+        assert!(!job.join().unwrap());
+        assert!(started.elapsed() < Duration::from_secs(20));
+
+        // The next step of a cancelled job never starts
+        output.lock().unwrap().clear();
+        assert!(!run_streaming("sh", &["-c", "echo no"], &output, &cancel));
+        assert!(output.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn updating_a_download_leaves_the_checkout_around_it_alone() {
+        let base = temp_dir("update");
+        let git = |dir: &Path, args: &[&str]| {
+            let id = ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false"];
+            let out = branches::command(dir, "git").args(id).args(args).output().unwrap();
+            assert!(out.status.success(), "git {:?}: {}", args, String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        let commit = |dir: &Path, text: &str| {
+            std::fs::write(dir.join("code"), text).unwrap();
+            git(dir, &["add", "code"]);
+            git(dir, &["commit", "-m", text]);
+        };
+        let (upstream, tuios) = (base.join("upstream"), base.join("tuios"));
+        for dir in [&upstream, &tuios] {
+            std::fs::create_dir_all(dir).unwrap();
+            git(dir, &["init", "-b", "main"]);
+        }
+        commit(&upstream, "new app");
+        commit(&tuios, "tuios");
+        let before = git(&tuios, &["rev-parse", "HEAD"]);
+
+        // As an earlier install leaves it: no .git, and something already built
+        let app = tuios.join("downloads/app");
+        std::fs::create_dir_all(app.join("target")).unwrap();
+        std::fs::write(app.join("code"), "old app").unwrap();
+        std::fs::write(app.join("target/built"), "").unwrap();
+
+        let (output, go) = (Arc::default(), AtomicBool::new(false));
+        let ok = update_clone(app.to_str().unwrap(), upstream.to_str().unwrap(), &output, &go);
+        assert!(ok, "{:?}", output.lock().unwrap());
+        assert_eq!(std::fs::read_to_string(app.join("code")).unwrap(), "new app");
+        assert!(app.join("target/built").exists());
+        assert_eq!(std::fs::read_to_string(tuios.join("code")).unwrap(), "tuios");
+        assert_eq!(git(&tuios, &["rev-parse", "HEAD"]), before);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}

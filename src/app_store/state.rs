@@ -188,7 +188,7 @@ pub struct AppStoreState {
     pub install_dialog_note: Option<String>,
     /// Methods the dialog should flag red as having failed before
     pub install_dialog_failed: Vec<InstallLocation>,
-    /// Failed queue row that is being retried; removed once a new job is queued
+    /// Failed or cancelled queue row being retried; removed once a new job is queued
     pub retry_item_id: Option<u64>,
     pub available_install_methods: Vec<InstallLocation>,
     pub computed_app_list: Vec<String>,
@@ -390,6 +390,18 @@ impl AppStoreState {
         self.terminal_scroll = 0;
         Some(id)
     }
+
+    /// Stop a running install before tuiOS exits, giving it time to clean up. It runs in its
+    /// own session, so closing the terminal would not end it.
+    pub fn stop_install_and_wait(&self) {
+        let Some(item) = self.queue.running().filter(|i| i.op.is_install()) else { return };
+        item.cancel.store(true, Ordering::Relaxed);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        while !self.thread_done.load(Ordering::Relaxed) && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+    }
+
     /// True while a job is running or waiting to run — drives the UI lock.
     pub fn ui_locked(&self) -> bool {
         self.queue.is_active()
