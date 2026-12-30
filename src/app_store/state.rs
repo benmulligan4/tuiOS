@@ -532,6 +532,16 @@ impl AppStoreState {
         self.terminal_scroll = self.terminal_max_scroll();
     }
 
+    /// Move into the queue, starting in the list rather than inside whichever job was open
+    /// when it was left.
+    pub fn focus_queue(&mut self) {
+        if self.focus != AppStoreFocus::Queue {
+            self.queue.item_focused = false;
+        }
+        self.focus = AppStoreFocus::Queue;
+        self.queue.clamp_cursor();
+    }
+
     pub fn reset_right_pane(&mut self) {
         self.right_scroll = 0;
         self.right_action_cursor = 0;

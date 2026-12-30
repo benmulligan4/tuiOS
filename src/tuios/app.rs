@@ -2402,8 +2402,7 @@ fn handle_appstore_key(
                     }
                     Action::Right => {
                         if ss.queue_visible() {
-                            ss.focus = AppStoreFocus::Queue;
-                            ss.queue.clamp_cursor();
+                            ss.focus_queue();
                         }
                     }
                     _ => {}
@@ -2443,8 +2442,7 @@ fn handle_appstore_key(
                     }
                     Action::Right => {
                         if ss.queue_visible() {
-                            ss.focus = AppStoreFocus::Queue;
-                            ss.queue.clamp_cursor();
+                            ss.focus_queue();
                         }
                     }
                     Action::Enter => {
@@ -2489,8 +2487,7 @@ fn handle_appstore_key(
                     }
                     Action::Down | Action::Right => {
                         if ss.queue_visible() {
-                            ss.focus = AppStoreFocus::Queue;
-                            ss.queue.clamp_cursor();
+                            ss.focus_queue();
                         }
                     }
                     Action::Left => {
@@ -2520,8 +2517,7 @@ fn handle_appstore_key(
                     if cur >= max && ss.queue_minimised() {
                         // The queue's collapsed line sits directly below
                         ss.snap_terminal_to_bottom();
-                        ss.focus = AppStoreFocus::Queue;
-                        ss.queue.clamp_cursor();
+                        ss.focus_queue();
                     } else {
                         ss.terminal_scroll = (cur + 1).min(max);
                         ss.terminal_follow = ss.terminal_scroll >= max;
@@ -2538,8 +2534,7 @@ fn handle_appstore_key(
                 Action::Right => {
                     if ss.queue_visible() {
                         ss.snap_terminal_to_bottom();
-                        ss.focus = AppStoreFocus::Queue;
-                        ss.queue.clamp_cursor();
+                        ss.focus_queue();
                     }
                 }
                 Action::Back => {
@@ -4459,15 +4454,14 @@ fn run_app() -> Exit {
             if ss.focus == AppStoreFocus::Terminal {
                 ss.snap_terminal_to_bottom();
             }
-            ss.focus = match ss.focus {
-                AppStoreFocus::Terminal => AppStoreFocus::Queue,
+            match ss.focus {
+                AppStoreFocus::Terminal => ss.focus_queue(),
                 AppStoreFocus::Queue => {
                     ss.in_right_actions = true;
-                    AppStoreFocus::RightPane
+                    ss.focus = AppStoreFocus::RightPane;
                 }
-                _ => AppStoreFocus::Terminal,
-            };
-            ss.queue.clamp_cursor();
+                _ => ss.focus = AppStoreFocus::Terminal,
+            }
             continue;
         }
 
@@ -5239,7 +5233,26 @@ fn render_exit_confirm(frame: &mut Frame, area: Rect, state: &TuiosState) {
 mod tests {
     use super::*;
     use crate::app_store::queue::{QueueOp, QueueStatus};
-    use crate::app_store::state::InstallLocation;
+    use crate::app_store::state::{AppStoreFocus, InstallLocation};
+
+    #[test]
+    fn coming_back_from_a_job_log_lands_in_the_queue_list() {
+        let mut state = TuiosState::new(String::new());
+        for key in ["a", "b"] {
+            state.app_store.queue.enqueue(key, key, QueueOp::Install(InstallLocation::Global)).unwrap();
+        }
+        state.app_store.focus_queue();
+        let mut press = |action| {
+            handle_appstore_key(action, &mut state, &Default::default());
+            let ss = &state.app_store;
+            (ss.focus, ss.queue.item_focused, ss.queue.cursor)
+        };
+        assert_eq!(press(Action::Enter), (AppStoreFocus::Queue, true, 0));
+        // View Log is the first option
+        assert_eq!(press(Action::Enter).0, AppStoreFocus::Terminal);
+        assert_eq!(press(Action::Right), (AppStoreFocus::Queue, false, 0));
+        assert_eq!(press(Action::Down), (AppStoreFocus::Queue, false, 1));
+    }
 
     #[test]
     fn a_cancelled_install_is_not_treated_as_a_failed_one() {
