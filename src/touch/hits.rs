@@ -60,6 +60,8 @@ pub enum StoreTap {
     SortOption(usize),
     ListRow(usize),
     Details,
+    /// The compact view's Show/Hide row.
+    DetailsToggle,
     Action(usize),
     Terminal,
     Queue,

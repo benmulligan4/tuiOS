@@ -68,6 +68,7 @@ pub fn factory_settings() -> Value {
             "clock_show_seconds": false,
             "border_style": "Rounded",
             "new_window_keeps_tuios_open": false,
+            "compact_app_details": false,
             "navbar_position": "Top",
             "group_apps_by_category": true,
             "app_category_submenu": true,

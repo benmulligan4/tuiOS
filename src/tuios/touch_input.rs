@@ -668,7 +668,13 @@ fn tap_store(target: StoreTap, one_tap: bool, c: &mut Ctx) -> Vec<KeyEvent> {
         StoreTap::Action(i) => {
             ss.focus = AppStoreFocus::RightPane;
             ss.in_right_actions = true;
-            ss.right_action_cursor = i;
+            ss.focus_action(i);
+            enter
+        }
+        StoreTap::DetailsToggle => {
+            ss.focus = AppStoreFocus::RightPane;
+            ss.in_right_actions = true;
+            ss.details_toggle_focused = true;
             enter
         }
         StoreTap::Terminal => {

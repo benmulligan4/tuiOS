@@ -29,6 +29,7 @@ enum Row {
     Dashboard,
     Border,
     NewWindow,
+    AppDetails,
     BootSettings,
 }
 
@@ -48,6 +49,7 @@ fn rows() -> Vec<Row> {
         Row::Dashboard,
         Row::Border,
         Row::NewWindow,
+        Row::AppDetails,
         Row::BootSettings,
     ]
 }
@@ -147,6 +149,10 @@ fn label_value(row: Row, s: &Value) -> (&'static str, String) {
                 "Close tuiOS while running".into()
             },
         ),
+        Row::AppDetails => (
+            "App Store Details",
+            if persistence::get_bool(s, "appearance.compact_app_details", false) { "Compact".into() } else { "Expanded".into() },
+        ),
         Row::BootSettings => ("Boot Up Animation", "Open ›".into()),
     }
 }
@@ -233,7 +239,7 @@ pub fn handle_cycle(cursor: usize, forward: bool) {
     persistence::save(&settings);
 }
 
-/// Handle Enter for binary-toggle items (Clock, Clock Format, Show Seconds).
+/// Handle Enter for binary-toggle items (Clock, Clock Format, App Store Details...).
 pub fn handle_enter(cursor: usize) {
     let mut settings = persistence::load();
     let row = match row_at(cursor) {
@@ -262,6 +268,14 @@ pub fn handle_enter(cursor: usize) {
             crate::utilities::logging::settings(&format!(
                 "New window apps: {}",
                 if !current { "tuiOS stays open" } else { "tuiOS closes while running" }
+            ));
+        }
+        Row::AppDetails => {
+            let current = persistence::get_bool(&settings, "appearance.compact_app_details", false);
+            persistence::set(&mut settings, "appearance.compact_app_details", serde_json::Value::Bool(!current));
+            crate::utilities::logging::settings(&format!(
+                "App Store details: {}",
+                if !current { "compact" } else { "expanded" }
             ));
         }
         _ => {}

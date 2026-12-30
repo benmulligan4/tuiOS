@@ -197,6 +197,12 @@ pub struct AppStoreState {
     pub install_statuses: HashMap<String, InstallStatus>,
     pub right_action_cursor: usize,
     pub in_right_actions: bool,
+    /// App whose details are unfolded while the compact view is on
+    pub details_expanded: Option<String>,
+    /// The cursor is on the compact view's Show/Hide row, which sits above the actions
+    pub details_toggle_focused: bool,
+    /// Line of that row, recorded by the renderer; None when the compact view is off
+    pub details_toggle_line: std::cell::Cell<Option<usize>>,
     /// Details pane geometry recorded by the renderer, so key handling can keep
     /// the focused action button on screen.
     pub right_action_lines: std::cell::RefCell<Vec<usize>>,
@@ -271,6 +277,9 @@ impl AppStoreState {
             install_statuses: HashMap::new(),
             right_action_cursor: 0,
             in_right_actions: false,
+            details_expanded: None,
+            details_toggle_focused: false,
+            details_toggle_line: std::cell::Cell::new(None),
             right_action_lines: std::cell::RefCell::new(Vec::new()),
             right_view_height: std::cell::Cell::new(20),
             right_total_lines: std::cell::Cell::new(0),
@@ -544,8 +553,62 @@ impl AppStoreState {
 
     pub fn reset_right_pane(&mut self) {
         self.right_scroll = 0;
-        self.right_action_cursor = 0;
+        self.focus_action(0);
         self.in_right_actions = false;
+        self.details_expanded = None;
+    }
+
+    /// Put the Details cursor on an action button.
+    pub fn focus_action(&mut self, index: usize) {
+        self.right_action_cursor = index;
+        self.details_toggle_focused = false;
+    }
+
+    /// True when the Details cursor is on the compact view's Show/Hide row.
+    pub fn on_details_toggle(&self) -> bool {
+        self.details_toggle_focused && self.details_toggle_line.get().is_some()
+    }
+
+    /// Fold or unfold the selected app's details in the compact view.
+    pub fn toggle_details(&mut self) {
+        let key = self.selected_app_key().cloned();
+        self.details_expanded = if self.details_expanded == key { None } else { key };
+        self.right_scroll = 0;
+        self.ensure_action_visible();
+    }
+
+    /// ↑ in the Details pane. Above the top action is the Show/Hide row in the compact view;
+    /// anything else up there is only scrolled to, so it can still be read.
+    pub fn details_up(&mut self) {
+        let on_toggle = self.on_details_toggle();
+        if !on_toggle && self.right_action_cursor > 0 {
+            self.right_action_cursor -= 1;
+            self.ensure_action_visible();
+        } else if !on_toggle && self.details_toggle_line.get().is_some_and(|l| l >= self.right_scroll) {
+            self.details_toggle_focused = true;
+        } else if self.right_scroll > 0 {
+            self.right_scroll -= 1;
+        }
+    }
+
+    /// ↓ in the Details pane, which has `count` actions. Returns false at the last one.
+    pub fn details_down(&mut self, count: usize) -> bool {
+        if self.on_details_toggle() {
+            // Scroll through unfolded details before moving on to the actions below them
+            let bottom = self.right_scroll + self.right_view_height.get();
+            let below = self.right_action_lines.borrow().first().is_some_and(|&l| l >= bottom);
+            if below {
+                self.right_scroll += 1;
+            } else {
+                self.focus_action(0);
+            }
+        } else if self.right_action_cursor + 1 < count {
+            self.right_action_cursor += 1;
+            self.ensure_action_visible();
+        } else {
+            return false;
+        }
+        true
     }
 
     pub fn details_minimised(&self) -> bool {
@@ -648,12 +711,14 @@ impl AppStoreState {
         }
     }
 
-    /// Scroll the details pane just enough to bring the focused action into view.
+    /// Scroll the details pane just enough to bring the focused action or row into view.
     pub fn ensure_action_visible(&mut self) {
-        let target = match self.right_action_lines.borrow().get(self.right_action_cursor) {
-            Some(&t) => t,
-            None => return,
+        let target = if self.on_details_toggle() {
+            self.details_toggle_line.get()
+        } else {
+            self.right_action_lines.borrow().get(self.right_action_cursor).copied()
         };
+        let Some(target) = target else { return };
         let height = self.right_view_height.get().max(1);
         let max_scroll = self.right_total_lines.get().saturating_sub(height);
         if target < self.right_scroll {

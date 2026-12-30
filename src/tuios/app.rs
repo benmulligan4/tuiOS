@@ -1763,8 +1763,7 @@ fn close_readme(
     match view.origin {
         ReadmeOrigin::Details => {
             let status = ss.install_statuses.get(&view.key).cloned().unwrap_or(InstallStatus::NotInstalled);
-            ss.right_action_cursor =
-                app_store::page::readme_action_index(&status, registered_apps.get(&view.key));
+            ss.focus_action(app_store::page::readme_action_index(&status, registered_apps.get(&view.key)));
             ss.in_right_actions = true;
             ss.ensure_action_visible();
         }
@@ -2370,7 +2369,7 @@ fn handle_appstore_key(
                         Some(LeftRowKind::App(_)) => {
                             ss.focus = AppStoreFocus::RightPane;
                             ss.in_right_actions = true;
-                            ss.right_action_cursor = 0;
+                            ss.focus_action(0);
                             ss.right_scroll = 0;
                         }
                         _ => {}
@@ -2423,21 +2422,9 @@ fn handle_appstore_key(
                 let app_meta = ss.selected_app_key().and_then(|k| registered_apps.get(k));
                 let count = app_store::page::action_count(&status, app_meta);
                 match action {
-                    Action::Up => {
-                        // The top action is the ceiling; scroll the details instead
-                        // so the metadata above it can still be read.
-                        if ss.right_action_cursor > 0 {
-                            ss.right_action_cursor -= 1;
-                            ss.ensure_action_visible();
-                        } else if ss.right_scroll > 0 {
-                            ss.right_scroll -= 1;
-                        }
-                    }
+                    Action::Up => ss.details_up(),
                     Action::Down => {
-                        if ss.right_action_cursor < count.saturating_sub(1) {
-                            ss.right_action_cursor += 1;
-                            ss.ensure_action_visible();
-                        } else if ss.terminal_visible() {
+                        if !ss.details_down(count) && ss.terminal_visible() {
                             // Past the last action, drop into the terminal below
                             ss.focus = AppStoreFocus::Terminal;
                         }
@@ -2447,6 +2434,7 @@ fn handle_appstore_key(
                             ss.focus_queue();
                         }
                     }
+                    Action::Enter if ss.on_details_toggle() => ss.toggle_details(),
                     Action::Enter => {
                         handle_appstore_action(state, registered_apps);
                     }
@@ -2460,7 +2448,7 @@ fn handle_appstore_key(
                 match action {
                     Action::Down => {
                         ss.in_right_actions = true;
-                        ss.right_action_cursor = 0;
+                        ss.focus_action(0);
                     }
                     Action::Up => {
                         if ss.right_scroll > 0 {
@@ -2469,7 +2457,7 @@ fn handle_appstore_key(
                     }
                     Action::Enter => {
                         ss.in_right_actions = true;
-                        ss.right_action_cursor = 0;
+                        ss.focus_action(0);
                     }
                     Action::Back | Action::Left => {
                         ss.focus = AppStoreFocus::LeftPane;
@@ -3686,7 +3674,7 @@ fn handle_browser_action(
             ss.focus_app(&target_key);
             ss.focus = crate::app_store::state::AppStoreFocus::RightPane;
             ss.in_right_actions = true;
-            ss.right_action_cursor = 0;
+            ss.focus_action(0);
         }
         _ => {}
     }
@@ -5239,6 +5227,78 @@ mod tests {
     use super::*;
     use crate::app_store::queue::{QueueOp, QueueStatus};
     use crate::app_store::state::{AppStoreFocus, InstallLocation};
+
+    #[test]
+    fn compact_details_unfold_for_one_app_at_a_time() {
+        use crate::app_store::state::LeftRowKind;
+        use ratatui::{backend::TestBackend, Terminal};
+
+        let app = |label: &str| {
+            serde_json::json!({
+                "label": label, "author": "Someone", "version": "1.0", "license": "MIT",
+                "category": "Other", "repository": "https://example.com", "description": "word ".repeat(120)
+            })
+        };
+        let registered = std::collections::HashMap::from([
+            ("one".to_string(), app("One")),
+            ("two".to_string(), app("Two")),
+        ]);
+        let mut state = TuiosState::new(String::new());
+        state.app_store.left_visible_rows = vec![LeftRowKind::App("one".into()), LeftRowKind::App("two".into())];
+        // What is on screen, and the text the cursor is on
+        let draw = |state: &TuiosState, compact: bool| {
+            let mut terminal = Terminal::new(TestBackend::new(60, 14)).unwrap();
+            terminal
+                .draw(|f| {
+                    app_store::page::render_right_pane(
+                        f, f.area(), &state.app_store, &registered, Color::Cyan, true, compact,
+                    )
+                })
+                .unwrap();
+            let cells = terminal.backend().buffer().content().to_vec();
+            let text = |on_cursor: bool| -> String {
+                cells.iter().filter(|c| !on_cursor || c.bg == Color::Cyan).map(|c| c.symbol()).collect()
+            };
+            (text(false), text(true).trim().to_string())
+        };
+        let press = |state: &mut TuiosState, action| {
+            handle_appstore_key(action, state, &registered);
+            draw(state, true)
+        };
+
+        let (screen, _) = draw(&state, false);
+        assert!(screen.contains("Author:") && !screen.contains("Details ]"));
+
+        let (screen, _) = draw(&state, true);
+        assert!(screen.contains("Show Details") && screen.contains("Status:"));
+        for hidden in ["Category:", "Author:", "Version:", "License:", "Repository:", "Description:"] {
+            assert!(!screen.contains(hidden), "{hidden}");
+        }
+
+        // The actions come first, with the row just above them
+        assert_eq!(press(&mut state, Action::Enter).1, "[ Install ]");
+        assert_eq!(press(&mut state, Action::Up).1, "[ ▸ Show Details ]");
+        let (screen, cursor) = press(&mut state, Action::Enter);
+        assert!(screen.contains("Author:"));
+        assert_eq!(cursor, "[ ▾ Hide Details ]");
+
+        // The description is taller than the pane: it scrolls by before the cursor moves on
+        let mut presses = 0;
+        while press(&mut state, Action::Down).1 != "[ Install ]" {
+            presses += 1;
+            assert!(presses < 40);
+        }
+        assert!(presses > 1);
+        while press(&mut state, Action::Up).1 != "[ ▾ Hide Details ]" {
+            presses -= 1;
+            assert!(presses > 0);
+        }
+
+        // Another app starts folded
+        press(&mut state, Action::Left);
+        let (screen, _) = press(&mut state, Action::Down);
+        assert!(screen.contains("Two") && screen.contains("Show Details"));
+    }
 
     #[test]
     fn coming_back_from_a_job_log_lands_in_the_queue_list() {
