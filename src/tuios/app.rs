@@ -27,6 +27,7 @@ use super::process_manager;
 use super::registry;
 use super::sessions::{InternalApp, Kind as SessionKind, SessionEvent, SessionId, Sessions};
 use super::touch_input;
+use super::tutorial;
 
 use crate::applications::clock::ClockKeyResult;
 use crate::applications::notes::NotesKeyResult;
@@ -331,6 +332,10 @@ fn build_nav_items(
 /// the navbar again (Tab), so it is never unreachable.
 fn builtin_fullscreen(state: &TuiosState) -> bool {
     if state.active_page.is_some() || state.nav_expanded || state.focus == FocusTarget::Navbar {
+        return false;
+    }
+    // The tutorial points at the navbar
+    if state.tutorial.is_some() {
         return false;
     }
     // Without a Tab key or the touch bar, the navbar is the only way out
@@ -1375,6 +1380,9 @@ fn apply_settings_action(state: &mut TuiosState, action: settings::page::Setting
             state.needs_app_reload = true;
         }
         SettingsAction::ReloadApps => state.needs_app_reload = true,
+        SettingsAction::StartTutorial => {
+            state.tutorial = Some(tutorial::Tutorial::without_welcome(state.touch.key_from_tap));
+        }
         SettingsAction::None => {}
     }
     MainResult::None
@@ -3730,6 +3738,7 @@ enum Exit {
 }
 
 pub fn main() {
+    tutorial::note_first_boot();
     crash::install();
     settings::branches::remember_running();
     settings::branches::clear_parked_exes();
@@ -3842,6 +3851,8 @@ fn run_app() -> Exit {
 
     // Apps chosen under Task Manager › Startup begin in the background
     launch_startup_apps(&mut sessions, &apps_registry, &dashboards, &registered_apps);
+
+    state.tutorial = tutorial::on_boot();
 
     let mut last_page: Option<String> = None;
     // Keys a tap stands for, and events read while looking for more of a swipe
@@ -4039,11 +4050,18 @@ fn run_app() -> Exit {
             }
         }
 
+        if tutorial::tick(&mut touch_input::Ctx { state: &mut state, sessions: &mut sessions, nav_items: &nav_items }) {
+            continue;
+        }
+
         // Draw UI
         let arrows = touch_input::needs_arrows(&state, &mut sessions);
         terminal
             .draw(|frame| {
                 hits::begin(state.touch.cfg.on);
+                if state.tutorial.is_some() {
+                    hits::record();
+                }
                 let (touch_bar, area) = touch::bar::split(frame.area(), &state.touch.cfg, arrows);
                 let (navbar_bottom, border_type) = {
                     let s = crate::settings::persistence::load();
@@ -4243,6 +4261,9 @@ fn run_app() -> Exit {
                     ));
                     touch::bar::render(frame, bar, &state.touch.cfg, arrows, accent, state.touch.pressed());
                 }
+
+                // Except the tutorial, which points at all of the above
+                tutorial::render(frame, frame.area(), area, &state, &nav_items);
             })
             .expect("Failed to draw frame");
 
@@ -4255,7 +4276,9 @@ fn run_app() -> Exit {
         }
 
         // A tap comes back as the keys it stands for, handled just like typed ones
-        let key_event = match tapped_keys.pop_front() {
+        let tapped_key = tapped_keys.pop_front();
+        let typed = tapped_key.is_none();
+        let key_event = match tapped_key {
             Some(key) => key,
             None => {
                 let ev = match pending_events.pop_front() {
@@ -4324,6 +4347,12 @@ fn run_app() -> Exit {
             continue;
         }
 
+        // ---- Intercept: the tutorial's cards, and Esc for its options ----
+        state.touch.key_from_tap = !typed;
+        if tutorial::handle_key(key_event, typed, &mut state) {
+            continue;
+        }
+
         // ---- Intercept: quick app switcher overlay ----
         if state.switcher.is_some() {
             let events = task_manager::switcher::handle_key(key_event, &mut state, &mut sessions);
@@ -4388,15 +4417,20 @@ fn run_app() -> Exit {
         // ---- Global hotkeys: app switcher and Task Manager ----
         {
             let s = crate::settings::persistence::load();
-            if super::keybind::matches(&key_event, &task_manager::config::switcher_key(&s)) {
+            let switcher = super::keybind::matches(&key_event, &task_manager::config::switcher_key(&s));
+            let task_manager = super::keybind::matches(&key_event, &task_manager::config::task_manager_key(&s));
+            if (switcher || task_manager)
+                && matches!(state.active_page.as_deref(), Some("appstore"))
+                && state.app_store.ui_locked()
+            {
+                ui_lock_popup(&mut state);
+                continue;
+            }
+            if switcher {
                 task_manager::switcher::open(&mut state, &sessions);
                 continue;
             }
-            if super::keybind::matches(&key_event, &task_manager::config::task_manager_key(&s)) {
-                if matches!(state.active_page.as_deref(), Some("appstore")) && state.app_store.ui_locked() {
-                    ui_lock_popup(&mut state);
-                    continue;
-                }
+            if task_manager {
                 execute_action(
                     "page:taskmanager",
                     &mut state,
@@ -4419,8 +4453,8 @@ fn run_app() -> Exit {
             }
         }
 
-        // ---- Intercept: Shift+Tab for terminal output focus (Scripts & Git) ----
-        if matches!(key_event.code, crossterm::event::KeyCode::BackTab)
+        // ---- Intercept: T for terminal output focus (Scripts & Git) ----
+        if matches!(key_event.code, crossterm::event::KeyCode::Char('t' | 'T'))
             && state.focus == FocusTarget::Main
             && matches!(state.active_page.as_deref(), Some("settings"))
             && matches!(state.settings.selected_category(), SettingsCategory::Git)
@@ -4429,12 +4463,15 @@ fn run_app() -> Exit {
             continue;
         }
 
-        // ---- Intercept: Shift+Tab cycles Details -> Terminal -> Queue ----
-        if matches!(key_event.code, crossterm::event::KeyCode::BackTab)
+        // ---- Intercept: T cycles Details -> Terminal -> Queue ----
+        if matches!(key_event.code, crossterm::event::KeyCode::Char('t' | 'T'))
             && state.focus == FocusTarget::Main
             && matches!(state.active_page.as_deref(), Some("appstore"))
             && !state.app_store.browser.active
             && state.app_store.queue_visible()
+            && state.app_store.confirm_dialog.is_none()
+            && !state.app_store.install_location_dialog
+            && state.app_store.focus != crate::app_store::state::AppStoreFocus::SearchBar
         {
             use crate::app_store::state::AppStoreFocus;
             let ss = &mut state.app_store;

@@ -15,5 +15,6 @@ temp
 library
 config/notes.json
 config/clock.json
+config/tutorial.json
 
 backups/

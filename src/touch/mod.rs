@@ -65,6 +65,8 @@ pub struct TouchState {
     pub remainder: i32,
     /// A press being passed on to an embedded app, with the screen area it belongs to.
     pub app_press: Option<Rect>,
+    /// The key being handled stands for a tap.
+    pub key_from_tap: bool,
     captured: bool,
     pressed: Option<(BarButton, Instant)>,
     keyboard_until: Option<Instant>,

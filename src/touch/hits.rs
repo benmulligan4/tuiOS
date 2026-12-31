@@ -50,6 +50,8 @@ pub enum Target {
     ImportRow(usize),
     Store(StoreTap),
     Tm(TmTap),
+    /// A button on the tutorial's card.
+    Tutorial(usize),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -175,6 +177,8 @@ struct Entry {
 #[derive(Default)]
 struct HitMap {
     on: bool,
+    /// Record without touch, for the tutorial.
+    recording: bool,
     entries: Vec<Entry>,
 }
 
@@ -186,8 +190,25 @@ thread_local! {
 pub fn begin(on: bool) {
     HITS.with_borrow_mut(|h| {
         h.on = on;
+        h.recording = on;
         h.entries.clear();
     });
+}
+
+/// Record this frame even though touch may be off: the tutorial points at what it finds.
+pub fn record() {
+    HITS.with_borrow_mut(|h| h.recording = true);
+}
+
+/// The area covering everything recorded so far this frame that matches.
+pub fn find_area(matching: impl Fn(&Target) -> bool) -> Option<Rect> {
+    HITS.with_borrow(|h| {
+        h.entries
+            .iter()
+            .filter(|e| matches!(&e.kind, Kind::Tap(target, _) if matching(target)))
+            .map(|e| e.rect)
+            .reduce(|a, b| a.union(b))
+    })
 }
 
 /// Touch is on, so renderers may add touch-only controls.
@@ -200,7 +221,7 @@ fn push(rect: Rect, kind: Kind) {
         return;
     }
     HITS.with_borrow_mut(|h| {
-        if h.on {
+        if h.recording {
             h.entries.push(Entry { rect, kind });
         }
     });
@@ -370,6 +391,17 @@ mod tests {
         begin(false);
         button(Rect::new(0, 0, 5, 1), Target::Main);
         assert_eq!(target(0, 0), None);
+    }
+
+    #[test]
+    fn the_tutorial_can_find_things_while_touch_is_off() {
+        begin(false);
+        record();
+        row(Rect::new(2, 3, 10, 1), Target::MenuRow(0));
+        row(Rect::new(2, 4, 10, 1), Target::MenuRow(1));
+        assert!(!active(), "touch-only controls stay hidden");
+        assert_eq!(find_area(|t| matches!(t, Target::MenuRow(_))), Some(Rect::new(2, 3, 10, 2)));
+        assert_eq!(find_area(|t| *t == Target::MenuRow(7)), None);
     }
 
     #[test]

@@ -1100,7 +1100,7 @@ fn render_terminal_panel(
             ""
         });
     } else if !focused {
-        title.push_str("[Shift+Tab to enter] ");
+        title.push_str("[T to enter] ");
     } else if state.terminal_expanded() {
         title.push_str("[W/S scroll  Enter shrink  M minimise] ");
     } else {
@@ -1225,7 +1225,7 @@ fn render_queue_panel(
         )));
     } else {
         footer.push(Line::from(Span::styled(
-            " Shift+Tab to enter",
+            " T to enter",
             hint_style,
         )));
     }

@@ -9,9 +9,10 @@ use ratatui::{
 };
 use sysinfo::System;
 
+use crate::settings::page::SettingsAction;
 use crate::settings::persistence;
 
-pub fn render(frame: &mut Frame, area: Rect, _cursor: usize, _scroll: usize) {
+pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize) {
     let mut sys = System::new_all();
     sys.refresh_all();
 
@@ -50,7 +51,19 @@ pub fn render(frame: &mut Frame, area: Rect, _cursor: usize, _scroll: usize) {
     let info_style = Style::default().fg(Color::White);
     let label_style = Style::default().fg(Color::DarkGray);
 
+    let (prefix, tutorial_style) = if cursor == 0 {
+        ("  » ", Style::default().fg(Color::Black).bg(Color::Cyan))
+    } else {
+        ("    ", info_style)
+    };
+    super::hit_row(area, 0, 0, None);
+
     let lines: Vec<Line> = vec![
+        Line::from(vec![
+            Span::styled(format!("{}{:<17}", prefix, "View Tutorial"), tutorial_style),
+            Span::styled("A short tour of how to use tuiOS", label_style),
+        ]),
+        Line::from(""),
         // Line::from(vec![
         //     Span::styled("  tuiOS Version:    ", label_style),
         //     Span::styled(env!("CARGO_PKG_VERSION"), info_style),
@@ -114,7 +127,11 @@ pub fn render(frame: &mut Frame, area: Rect, _cursor: usize, _scroll: usize) {
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-pub fn item_count() -> usize { 0 }
+pub fn item_count() -> usize { 1 }
+
+pub fn handle_enter(cursor: usize) -> SettingsAction {
+    if cursor == 0 { SettingsAction::StartTutorial } else { SettingsAction::None }
+}
 
 /// Get the local IP address (for VNC viewer connection info).
 fn get_local_ip() -> String {

@@ -5,6 +5,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+/// True until settings.json is first written, so only on a brand new install. Ask before
+/// loading any settings, because that creates the file.
+pub fn is_new_install() -> bool {
+    !std::env::current_dir().unwrap_or_default().join("config").join("settings.json").exists()
+}
+
 fn settings_path() -> PathBuf {
     // Look for config/ relative to CWD first (dev), then next to the exe
     let cwd_path = std::env::current_dir()
@@ -79,7 +85,7 @@ pub fn factory_settings() -> Value {
             "nav_wrap_around": true,
             "intro_animation_enabled": true,
             "boot_animation_style": "Modern",
-            "boot_animation_colour": "Default",
+            "boot_animation_colour": super::pages::boot::DEFAULT_COLOUR,
             "boot_solid_colour": "Red",
             "boot_logo": "Static",
             "boot_reveal": "Center",
