@@ -19,7 +19,7 @@
     "nav_wrap_around": true,
     "intro_animation_enabled": true,
     "boot_animation_style": "Modern",
-    "boot_animation_colour": "Default",
+    "boot_animation_colour": "Aurora",
     "boot_solid_colour": "Cyan",
     "boot_logo": "Static",
     "boot_reveal": "Center",

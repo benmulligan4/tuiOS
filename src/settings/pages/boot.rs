@@ -33,6 +33,8 @@ const COLOURS: &[&str] = &[
     "Matrix",
     "Ember",
 ];
+/// Used until the user picks one. "Default" in the list is the logo's own colours.
+pub const DEFAULT_COLOUR: &str = "Aurora";
 const LOGOS: &[&str] = &["Static", "Faded"];
 const DIRECTIONS: &[&str] = &["Center", "Up", "Down", "Left", "Right"];
 const DURATIONS: &[&str] = &["Short", "Default", "Long"];
@@ -96,7 +98,7 @@ pub fn colour(settings: &Value) -> String {
         return stored;
     }
     let legacy = persistence::get_str(settings, "appearance.boot_animation_style", "");
-    if COLOURS.contains(&legacy.as_str()) { legacy } else { "Default".into() }
+    if COLOURS.contains(&legacy.as_str()) { legacy } else { DEFAULT_COLOUR.into() }
 }
 
 /// The colour used while Colour is set to Solid.
