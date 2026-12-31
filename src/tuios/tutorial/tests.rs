@@ -156,6 +156,35 @@ fn esc_does_not_skip_the_welcome_card_by_itself() {
 }
 
 #[test]
+fn asking_for_the_tutorial_goes_straight_to_its_first_step() {
+    for (touch, first) in [(false, Step::Focus), (true, Step::OpenMenu)] {
+        let mut shell = Shell::new(touch);
+        shell.state.active_page = Some("settings".into());
+        shell.state.tutorial = Some(Tutorial::without_welcome(touch));
+        shell.turn();
+        shell.turn();
+        assert_eq!((shell.step(), shell.tutorial().note()), (first, None));
+        assert_eq!(shell.state.active_page, None);
+    }
+}
+
+#[test]
+fn the_welcome_always_has_room_for_its_question_and_answers() {
+    use ratatui::{backend::TestBackend, Terminal};
+
+    let shell = Shell::new(false);
+    for (width, height) in [(100, 30), (45, 16), (30, 10)] {
+        let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+        terminal.draw(|f| render(f, f.area(), f.area(), &shell.state, &shell.nav)).unwrap();
+        let cells = terminal.backend().buffer().content();
+        let screen: String = cells.iter().map(|c| c.symbol()).filter(|s| !"│ ".contains(s)).collect();
+        for text in ["MadebyBenMulligan", "Wouldyouliketodothetutorial?", "Yes", "NoThanks"] {
+            assert!(screen.contains(text), "{text} at {width}x{height}: {screen}");
+        }
+    }
+}
+
+#[test]
 fn nothing_can_be_installed_during_the_tutorial() {
     let mut shell = Shell::new(false);
     shell.skip_to(Step::Details);

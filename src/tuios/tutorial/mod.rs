@@ -1,4 +1,5 @@
-//! The guided tour shown on the very first boot, and from Settings › About tuiOS.
+//! The welcome shown on the very first boot and the guided tour it offers, which is also in
+//! Settings › About tuiOS.
 //!
 //! The user tries each step on the real interface. A step is finished when tuiOS reaches
 //! the state it asks for, however the user got there, so every key binding and tap works
@@ -127,6 +128,11 @@ impl Tutorial {
         }
     }
 
+    /// The tour on its own, for someone who has just asked for it.
+    pub fn without_welcome(touch: bool) -> Self {
+        Self { touch, request: Some(Request::Next), ..Self::new() }
+    }
+
     fn script(&self) -> &'static [Step] {
         steps::script(self.touch)
     }
@@ -145,7 +151,7 @@ impl Tutorial {
             return &["Keep Going", "Skip Step", "End Tutorial"];
         }
         match self.step() {
-            Step::Welcome => &["Start", "Skip"],
+            Step::Welcome => &["Yes", "No Thanks"],
             Step::Finish => &["Finish"],
             step if self.touch && step.is_reading() => &["Options", "Next"],
             _ if self.touch => &["Options"],
@@ -189,7 +195,7 @@ impl Tutorial {
                 self.choose(self.cursor);
             }
             Some(Action::Quit | Action::Back) if self.options => self.options = false,
-            // Only points at Skip: the key may have been meant for the boot animation
+            // Only points at No Thanks: the key may have been meant for the boot animation
             Some(Action::Quit) if self.step() == Step::Welcome => self.cursor = count - 1,
             Some(Action::Quit) => self.choose(0),
             _ => {}
@@ -275,7 +281,7 @@ impl Tutorial {
         mark_seen(&config_dir());
         logging::info(if finished { "Tutorial finished" } else { "Tutorial skipped" });
         if !finished {
-            let msg = "You can see the tutorial again in Settings › About tuiOS.";
+            let msg = "You can find the tutorial in Settings › About tuiOS.";
             c.state.popup = Some((msg.to_string(), Instant::now()));
         }
     }

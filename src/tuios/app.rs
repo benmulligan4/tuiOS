@@ -1380,7 +1380,9 @@ fn apply_settings_action(state: &mut TuiosState, action: settings::page::Setting
             state.needs_app_reload = true;
         }
         SettingsAction::ReloadApps => state.needs_app_reload = true,
-        SettingsAction::StartTutorial => state.tutorial = Some(tutorial::Tutorial::new()),
+        SettingsAction::StartTutorial => {
+            state.tutorial = Some(tutorial::Tutorial::without_welcome(state.touch.key_from_tap));
+        }
         SettingsAction::None => {}
     }
     MainResult::None
@@ -4346,6 +4348,7 @@ fn run_app() -> Exit {
         }
 
         // ---- Intercept: the tutorial's cards, and Esc for its options ----
+        state.touch.key_from_tap = !typed;
         if tutorial::handle_key(key_event, typed, &mut state) {
             continue;
         }

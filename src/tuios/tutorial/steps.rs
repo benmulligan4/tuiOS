@@ -278,11 +278,16 @@ impl Step {
 
 // ── What it says ─────────────────────────────────────────────────────────────
 
+#[derive(Default)]
 pub struct Text {
     pub title: &'static str,
+    pub byline: &'static str,
     pub body: String,
-    /// What to do now. Follows the user through steps that take several presses.
+    /// What to do now, or the question being asked. Follows the user through steps that take
+    /// several presses.
     pub task: String,
+    /// How to answer the question.
+    pub hint: &'static str,
     /// (key or gesture, what it does)
     pub recap: Vec<(String, &'static str)>,
 }
@@ -434,17 +439,22 @@ impl<'a> View<'a> {
         let pick = |keys: &str, taps: &str| if touch { taps.to_string() } else { keys.to_string() };
         let mut recap = Vec::new();
         let (title, body, task) = match self.t.step() {
-            Welcome => (
-                "Welcome to tuiOS",
-                "This short tour shows you how to get around, open apps and find new ones. \
-                 You'll try each step yourself."
-                    .to_string(),
-                if self.state.touch.cfg.on {
-                    "Tap Start, or press Enter if you're using a keyboard".to_string()
-                } else {
-                    "Press Enter to start".to_string()
-                },
-            ),
+            Welcome => {
+                return Text {
+                    title: "Welcome to tuiOS",
+                    byline: "Made by Ben Mulligan",
+                    body: "tuiOS is like a desktop for your terminal. Open apps, keep several running at once, \
+                           and find new ones in the App Store."
+                        .into(),
+                    task: "Would you like to do the tutorial?".into(),
+                    hint: if self.state.touch.cfg.on {
+                        "Tap an answer, or use ← → and Enter"
+                    } else {
+                        "← → to choose, Enter to select"
+                    },
+                    ..Text::default()
+                }
+            }
             Focus => (
                 "The navbar and the main area",
                 "tuiOS has a navbar for getting around and a main area that shows what you've opened. \
@@ -594,7 +604,7 @@ impl<'a> View<'a> {
                 )
             }
         };
-        Text { title, body, task, recap }
+        Text { title, body, task, recap, ..Text::default() }
     }
 }
 

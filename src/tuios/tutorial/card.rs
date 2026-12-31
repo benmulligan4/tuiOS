@@ -15,7 +15,7 @@ use crate::touch::hits::{self, Target};
 use crate::tuios::app::NavItem;
 use crate::tuios::models::TuiosState;
 
-use super::steps::{Text, View};
+use super::steps::{Step, Text, View};
 use super::Tutorial;
 
 const WIDTH: u16 = 50;
@@ -57,7 +57,7 @@ pub fn render(frame: &mut Frame, screen: Rect, area: Rect, state: &TuiosState, n
             .borders(Borders::ALL)
             .border_type(BorderType::Rounded)
             .border_style(Style::default().fg(accent))
-            .title(" Tutorial ")
+            .title(if t.step() == Step::Welcome { " Welcome " } else { " Tutorial " })
             .title(Line::from(progress).right_aligned())
             .style(Style::default().fg(Color::White).bg(Color::Black)),
         rect,
@@ -118,8 +118,7 @@ fn lines(t: &Tutorial, view: &View, width: usize, accent: Color, glow: Color) ->
         Text {
             title: "Tutorial options",
             body: "If you end it now, you can see it again in Settings › About tuiOS.".into(),
-            task: String::new(),
-            recap: Vec::new(),
+            ..Text::default()
         }
     } else {
         view.text()
@@ -128,6 +127,9 @@ fn lines(t: &Tutorial, view: &View, width: usize, accent: Color, glow: Color) ->
     let bold = Style::default().add_modifier(Modifier::BOLD);
 
     let mut out: Vec<CardLine> = wrapped(text.title, width, bold.fg(accent)).collect();
+    if !text.byline.is_empty() {
+        out.extend(wrapped(text.byline, width, dim));
+    }
     out.push(CardLine::Blank);
     if !text.recap.is_empty() {
         let column = text.recap.iter().map(|(key, _)| key.chars().count()).max().unwrap_or(0) + 2;
@@ -140,8 +142,10 @@ fn lines(t: &Tutorial, view: &View, width: usize, accent: Color, glow: Color) ->
     out.extend(wrap_text(&text.body, width).into_iter().map(|line| CardLine::Body(Line::from(line))));
     out.push(CardLine::Blank);
     if !text.task.is_empty() {
+        // A question has its answers below it, so it isn't marked as something to go and do
+        let (first, rest) = if t.is_modal() { ("", "") } else { ("▸ ", "  ") };
         for (i, line) in wrap_text(&text.task, width.saturating_sub(2)).into_iter().enumerate() {
-            let mark = if i == 0 { "▸ " } else { "  " };
+            let mark = if i == 0 { first } else { rest };
             out.push(CardLine::Text(Line::from(Span::styled(format!("{}{}", mark, line), bold.fg(glow)))));
         }
         out.push(CardLine::Blank);
@@ -162,6 +166,10 @@ fn lines(t: &Tutorial, view: &View, width: usize, accent: Color, glow: Color) ->
             out.push(CardLine::Buttons(all));
         } else {
             out.extend(all.into_iter().map(|i| CardLine::Buttons(vec![i])));
+        }
+        if !text.hint.is_empty() {
+            out.push(CardLine::Blank);
+            out.extend(wrapped(text.hint, width, dim));
         }
     }
     out

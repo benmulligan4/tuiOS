@@ -106,8 +106,8 @@ from the project folder:
 cd ~/tuios && ./target/release/tuios_rust
 ```
 
-The first time tuiOS starts, a short tutorial shows you around. Tap **Start** to learn it by
-touch, or press Enter to learn the keys. To see it again, go to
+The first time tuiOS starts, it welcomes you and offers a short tutorial. Tap **Yes** to learn
+by touch, or press Enter to learn the keys. You can also start it from
 **Settings › About tuiOS › View Tutorial**.
 
 You can also add a shortcut:
