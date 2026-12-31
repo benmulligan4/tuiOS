@@ -279,6 +279,7 @@ pub enum SettingsAction {
     Reload(String),
     /// The same without a message.
     ReloadApps,
+    StartTutorial,
 }
 
 fn open_subpage(ss: &mut SettingsState, sub: SubPage) {
@@ -310,6 +311,7 @@ pub fn handle_right_pane_enter(ss: &mut SettingsState) -> SettingsAction {
         return SettingsAction::None;
     }
     match ss.selected_category() {
+        SettingsCategory::About => about::handle_enter(cursor),
         SettingsCategory::Touchscreen => { touchscreen::handle_enter(cursor); SettingsAction::None }
         SettingsCategory::Appearance => {
             if appearance::is_boot_settings(cursor) {

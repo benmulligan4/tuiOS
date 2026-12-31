@@ -27,6 +27,7 @@ use super::process_manager;
 use super::registry;
 use super::sessions::{InternalApp, Kind as SessionKind, SessionEvent, SessionId, Sessions};
 use super::touch_input;
+use super::tutorial;
 
 use crate::applications::clock::ClockKeyResult;
 use crate::applications::notes::NotesKeyResult;
@@ -331,6 +332,10 @@ fn build_nav_items(
 /// the navbar again (Tab), so it is never unreachable.
 fn builtin_fullscreen(state: &TuiosState) -> bool {
     if state.active_page.is_some() || state.nav_expanded || state.focus == FocusTarget::Navbar {
+        return false;
+    }
+    // The tutorial points at the navbar
+    if state.tutorial.is_some() {
         return false;
     }
     // Without a Tab key or the touch bar, the navbar is the only way out
@@ -1375,6 +1380,7 @@ fn apply_settings_action(state: &mut TuiosState, action: settings::page::Setting
             state.needs_app_reload = true;
         }
         SettingsAction::ReloadApps => state.needs_app_reload = true,
+        SettingsAction::StartTutorial => state.tutorial = Some(tutorial::Tutorial::new()),
         SettingsAction::None => {}
     }
     MainResult::None
@@ -3730,6 +3736,7 @@ enum Exit {
 }
 
 pub fn main() {
+    tutorial::note_first_boot();
     crash::install();
     settings::branches::remember_running();
     settings::branches::clear_parked_exes();
@@ -3842,6 +3849,8 @@ fn run_app() -> Exit {
 
     // Apps chosen under Task Manager › Startup begin in the background
     launch_startup_apps(&mut sessions, &apps_registry, &dashboards, &registered_apps);
+
+    state.tutorial = tutorial::on_boot();
 
     let mut last_page: Option<String> = None;
     // Keys a tap stands for, and events read while looking for more of a swipe
@@ -4039,11 +4048,18 @@ fn run_app() -> Exit {
             }
         }
 
+        if tutorial::tick(&mut touch_input::Ctx { state: &mut state, sessions: &mut sessions, nav_items: &nav_items }) {
+            continue;
+        }
+
         // Draw UI
         let arrows = touch_input::needs_arrows(&state, &mut sessions);
         terminal
             .draw(|frame| {
                 hits::begin(state.touch.cfg.on);
+                if state.tutorial.is_some() {
+                    hits::record();
+                }
                 let (touch_bar, area) = touch::bar::split(frame.area(), &state.touch.cfg, arrows);
                 let (navbar_bottom, border_type) = {
                     let s = crate::settings::persistence::load();
@@ -4243,6 +4259,9 @@ fn run_app() -> Exit {
                     ));
                     touch::bar::render(frame, bar, &state.touch.cfg, arrows, accent, state.touch.pressed());
                 }
+
+                // Except the tutorial, which points at all of the above
+                tutorial::render(frame, frame.area(), area, &state, &nav_items);
             })
             .expect("Failed to draw frame");
 
@@ -4255,7 +4274,9 @@ fn run_app() -> Exit {
         }
 
         // A tap comes back as the keys it stands for, handled just like typed ones
-        let key_event = match tapped_keys.pop_front() {
+        let tapped_key = tapped_keys.pop_front();
+        let typed = tapped_key.is_none();
+        let key_event = match tapped_key {
             Some(key) => key,
             None => {
                 let ev = match pending_events.pop_front() {
@@ -4321,6 +4342,11 @@ fn run_app() -> Exit {
                 }
                 _ => {}
             }
+            continue;
+        }
+
+        // ---- Intercept: the tutorial's cards, and Esc for its options ----
+        if tutorial::handle_key(key_event, typed, &mut state) {
             continue;
         }
 

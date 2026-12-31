@@ -8,3 +8,4 @@ pub mod process_manager;
 pub mod registry;
 pub mod sessions;
 mod touch_input;
+mod tutorial;

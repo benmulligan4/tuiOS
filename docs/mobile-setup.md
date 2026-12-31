@@ -106,6 +106,10 @@ from the project folder:
 cd ~/tuios && ./target/release/tuios_rust
 ```
 
+The first time tuiOS starts, a short tutorial shows you around. Tap **Start** to learn it by
+touch, or press Enter to learn the keys. To see it again, go to
+**Settings › About tuiOS › View Tutorial**.
+
 You can also add a shortcut:
 
 ```sh

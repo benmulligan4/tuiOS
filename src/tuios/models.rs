@@ -111,6 +111,8 @@ pub struct TuiosState {
     pub task_bar: TaskBarState,
     /// Touchscreen: settings, the gesture in progress, a risky tap waiting on an answer.
     pub touch: crate::touch::TouchState,
+    /// The guided tour, while it is running.
+    pub tutorial: Option<super::tutorial::Tutorial>,
 }
 
 impl TuiosState {
@@ -144,6 +146,7 @@ impl TuiosState {
             page_return: None,
             task_bar: TaskBarState::default(),
             touch: Default::default(),
+            tutorial: None,
         }
     }
 }

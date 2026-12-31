@@ -280,7 +280,7 @@ fn back(c: &mut Ctx) -> Vec<KeyEvent> {
 }
 
 /// The home dashboard. Whatever was open keeps running in the background.
-fn home(state: &mut TuiosState) {
+pub(super) fn home(state: &mut TuiosState) {
     if store_locked(state) {
         ui_lock_popup(state);
         return;
@@ -478,6 +478,12 @@ fn tap(hit: Hit, c: &mut Ctx) -> Vec<KeyEvent> {
         | Target::ImportRow(_) => tap_settings(hit.target, one_tap, c),
         Target::Store(target) => tap_store(target, one_tap, c),
         Target::Tm(target) => tap_task_manager(target, one_tap, c),
+        Target::Tutorial(button) => {
+            if let Some(tutorial) = c.state.tutorial.as_mut() {
+                tutorial.tapped(button);
+            }
+            Vec::new()
+        }
     }
 }
 

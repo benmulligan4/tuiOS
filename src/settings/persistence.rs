@@ -5,6 +5,12 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 
+/// True until settings.json is first written, so only on a brand new install. Ask before
+/// loading any settings, because that creates the file.
+pub fn is_new_install() -> bool {
+    !std::env::current_dir().unwrap_or_default().join("config").join("settings.json").exists()
+}
+
 fn settings_path() -> PathBuf {
     // Look for config/ relative to CWD first (dev), then next to the exe
     let cwd_path = std::env::current_dir()
