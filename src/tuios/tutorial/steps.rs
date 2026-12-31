@@ -477,16 +477,15 @@ impl<'a> View<'a> {
                     .map(|(_, task)| task)
                     .unwrap_or_else(|| pick("Highlight an app, then press Enter", "Tap an app")),
             ),
-            Switcher => {
-                let mut body = format!(
-                    "{} is open. You don't have to close it to do something else: apps keep running in the background.",
-                    app
-                );
-                if !self.has_apps_button() && is_function_key(&self.switcher) {
-                    body.push_str(" On some laptops you need to hold Fn as well.");
-                }
-                ("Apps keep running", body, format!("{} to see what's running", self.open_switcher()))
-            }
+            Switcher => (
+                "Apps keep running",
+                format!(
+                    "{} is open. You don't have to close it to do something else: apps keep running in the background.{}",
+                    app,
+                    if self.has_apps_button() { "" } else { fn_hint(&self.switcher) }
+                ),
+                format!("{} to see what's running", self.open_switcher()),
+            ),
             SwitchHome => (
                 "Switching apps",
                 "Everything that's running is listed here, along with Home and the Task Manager.".into(),
@@ -516,11 +515,15 @@ impl<'a> View<'a> {
             ),
             TaskManager => (
                 "The Task Manager",
-                pick(
-                    "It shows your running apps with live CPU, memory and network use. It's in the System menu \
-                     too, but this key opens it from anywhere.",
-                    "It shows your running apps with live CPU, memory and network use.",
-                ),
+                if touch {
+                    "It shows your running apps with live CPU, memory and network use.".into()
+                } else {
+                    format!(
+                        "It shows your running apps with live CPU, memory and network use. It's in the System menu \
+                         too, but this key opens it from anywhere.{}",
+                        fn_hint(&self.task_manager)
+                    )
+                },
                 if touch { self.route("System", "Task Manager") } else { format!("Press {}", self.task_manager) },
             ),
             LeaveTaskManager => (
@@ -595,7 +598,12 @@ impl<'a> View<'a> {
     }
 }
 
-fn is_function_key(binding: &str) -> bool {
+/// Laptops often give the function keys another job, such as changing the volume.
+fn fn_hint(binding: &str) -> &'static str {
     let key = binding.rsplit('+').next().unwrap_or(binding);
-    key.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok())
+    if key.strip_prefix('F').is_some_and(|n| n.parse::<u8>().is_ok()) {
+        " On some laptops you need to hold Fn as well."
+    } else {
+        ""
+    }
 }

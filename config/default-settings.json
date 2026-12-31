@@ -43,8 +43,8 @@
   },
   "button_mapping": {
     "focus_toggle_key": "Tab",
-    "switcher_key": "F12",
-    "task_manager_key": "Shift+F12"
+    "switcher_key": "Shift+Tab",
+    "task_manager_key": "F12"
   },
   "utilities": {
     "onscreen_keyboard_enabled": false

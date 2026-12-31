@@ -121,8 +121,8 @@ echo "alias tuios='cd ~/tuios && ./target/release/tuios_rust'" >> ~/.bashrc
 With a hardware keyboard, everything works as it does on a desktop.
 
 Without one, tuiOS works by [touch](#touch). Termux's extra-keys row is still useful: it
-adds Esc, Tab, the arrows, F12 for the task switcher, and a key that shows or hides
-Android's keyboard. Create `~/.termux/termux.properties`:
+adds Esc, Tab, the arrows, F12 for the Task Manager, and a key that shows or hides
+Android's keyboard. To switch apps, tap **Apps** on the touch bar. Create `~/.termux/termux.properties`:
 
 ```properties
 extra-keys = [['ESC','TAB','CTRL','ALT','F12','UP','ENTER'], \

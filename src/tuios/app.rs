@@ -4414,15 +4414,20 @@ fn run_app() -> Exit {
         // ---- Global hotkeys: app switcher and Task Manager ----
         {
             let s = crate::settings::persistence::load();
-            if super::keybind::matches(&key_event, &task_manager::config::switcher_key(&s)) {
+            let switcher = super::keybind::matches(&key_event, &task_manager::config::switcher_key(&s));
+            let task_manager = super::keybind::matches(&key_event, &task_manager::config::task_manager_key(&s));
+            if (switcher || task_manager)
+                && matches!(state.active_page.as_deref(), Some("appstore"))
+                && state.app_store.ui_locked()
+            {
+                ui_lock_popup(&mut state);
+                continue;
+            }
+            if switcher {
                 task_manager::switcher::open(&mut state, &sessions);
                 continue;
             }
-            if super::keybind::matches(&key_event, &task_manager::config::task_manager_key(&s)) {
-                if matches!(state.active_page.as_deref(), Some("appstore")) && state.app_store.ui_locked() {
-                    ui_lock_popup(&mut state);
-                    continue;
-                }
+            if task_manager {
                 execute_action(
                     "page:taskmanager",
                     &mut state,
@@ -4445,8 +4450,8 @@ fn run_app() -> Exit {
             }
         }
 
-        // ---- Intercept: Shift+Tab for terminal output focus (Scripts & Git) ----
-        if matches!(key_event.code, crossterm::event::KeyCode::BackTab)
+        // ---- Intercept: T for terminal output focus (Scripts & Git) ----
+        if matches!(key_event.code, crossterm::event::KeyCode::Char('t' | 'T'))
             && state.focus == FocusTarget::Main
             && matches!(state.active_page.as_deref(), Some("settings"))
             && matches!(state.settings.selected_category(), SettingsCategory::Git)
@@ -4455,12 +4460,15 @@ fn run_app() -> Exit {
             continue;
         }
 
-        // ---- Intercept: Shift+Tab cycles Details -> Terminal -> Queue ----
-        if matches!(key_event.code, crossterm::event::KeyCode::BackTab)
+        // ---- Intercept: T cycles Details -> Terminal -> Queue ----
+        if matches!(key_event.code, crossterm::event::KeyCode::Char('t' | 'T'))
             && state.focus == FocusTarget::Main
             && matches!(state.active_page.as_deref(), Some("appstore"))
             && !state.app_store.browser.active
             && state.app_store.queue_visible()
+            && state.app_store.confirm_dialog.is_none()
+            && !state.app_store.install_location_dialog
+            && state.app_store.focus != crate::app_store::state::AppStoreFocus::SearchBar
         {
             use crate::app_store::state::AppStoreFocus;
             let ss = &mut state.app_store;

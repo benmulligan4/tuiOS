@@ -85,9 +85,9 @@ pub fn render(
     };
 
     let terminal_title = if terminal_focused {
-        " Terminal Output  [Shift+Tab to exit] "
+        " Terminal Output  [T to exit] "
     } else {
-        " Terminal Output  [Shift+Tab to enter] "
+        " Terminal Output  [T to enter] "
     };
 
     let terminal_block = Block::default()

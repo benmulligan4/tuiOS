@@ -42,8 +42,8 @@ pub const KEY_STARTUP_MODES: &str = "task_manager.startup_modes";
 
 pub const KEY_SWITCHER: &str = "button_mapping.switcher_key";
 pub const KEY_TASK_MANAGER: &str = "button_mapping.task_manager_key";
-pub const DEFAULT_SWITCHER_KEY: &str = "F12";
-pub const DEFAULT_TASK_MANAGER_KEY: &str = "Shift+F12";
+pub const DEFAULT_SWITCHER_KEY: &str = "Shift+Tab";
+pub const DEFAULT_TASK_MANAGER_KEY: &str = "F12";
 
 /// Defaults written into a fresh settings.json (and by Restore Defaults).
 pub fn default_settings() -> Value {
