@@ -55,7 +55,8 @@ fn checked_out(root: &Path) -> Option<Checkout> {
 
 // ── Commands ─────────────────────────────────────────────────────────────────
 
-fn command(root: &Path, program: &str) -> Command {
+/// A command that can be stopped with [`kill_tree`].
+pub(crate) fn command(root: &Path, program: &str) -> Command {
     let mut cmd = Command::new(program);
     cmd.current_dir(root)
         .stdin(Stdio::null())
@@ -542,7 +543,8 @@ fn push(output: &Mutex<Vec<String>>, line: String) {
     }
 }
 
-fn kill_tree(child: &mut std::process::Child) {
+/// Stop a child started from [`command`], together with everything it started.
+pub(crate) fn kill_tree(child: &mut std::process::Child) {
     #[cfg(unix)]
     // SAFETY: kill(2) only takes integers. The child leads its own group (see `command`)
     unsafe {

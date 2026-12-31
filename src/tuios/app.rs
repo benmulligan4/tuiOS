@@ -1107,8 +1107,9 @@ fn execute_action(
             logging::info(&format!("Launching dashboard {} in embedded tuiOS mode", name));
             show_dashboard(state, name);
             if !cmd.is_empty() {
-                if let Some(id) = sessions.launch_pty(name, &label, SessionKind::Dashboard, &cmd) {
-                    sessions.touch(id);
+                match sessions.launch_pty(name, &label, SessionKind::Dashboard, &cmd) {
+                    Some(id) => sessions.touch(id),
+                    None => state.popup = Some((format!("Could not start {}", label), Instant::now())),
                 }
             }
         } else {
@@ -1763,8 +1764,7 @@ fn close_readme(
     match view.origin {
         ReadmeOrigin::Details => {
             let status = ss.install_statuses.get(&view.key).cloned().unwrap_or(InstallStatus::NotInstalled);
-            ss.right_action_cursor =
-                app_store::page::readme_action_index(&status, registered_apps.get(&view.key));
+            ss.focus_action(app_store::page::readme_action_index(&status, registered_apps.get(&view.key)));
             ss.in_right_actions = true;
             ss.ensure_action_visible();
         }
@@ -2049,19 +2049,21 @@ fn handle_appstore_key(
                     if ss.confirm_cursor == 0 {
                         let cleared = ss.queue.clear_finished();
                         let pending = ss.queue.cancel_all_pending();
+                        let stopping = ss.queue.clear_running_install();
                         ss.viewing_item = None;
                         ss.queue.item_focused = false;
                         if ss.queue.is_empty() {
                             ss.focus = AppStoreFocus::RightPane;
                             ss.in_right_actions = true;
                         }
-                        state.popup = Some((
-                            format!(
-                                "Cleared {} finished job(s), cancelled {} pending",
-                                cleared, pending
-                            ),
-                            Instant::now(),
-                        ));
+                        let mut msg =
+                            format!("Cleared {} finished job(s), cancelled {} pending", cleared, pending);
+                        if let Some(label) = stopping {
+                            msg.push_str(&format!(", stopping the install of {}", label));
+                        } else if let Some(item) = ss.queue.running() {
+                            msg.push_str(&format!(". {} {} will still finish", item.op.verb(), item.label));
+                        }
+                        state.popup = Some((msg, Instant::now()));
                     }
                     state.app_store.confirm_cursor = 0;
                     return;
@@ -2143,7 +2145,7 @@ fn handle_appstore_key(
                     let known = registered_apps.contains_key(&key)
                         || registry::load_registered_apps().contains_key(&key);
                     if known {
-                        // The failed row only goes once its replacement is queued
+                        // The old row only goes once its replacement is queued
                         if let Some(rid) = retry_id {
                             if let Some(pos) =
                                 state.app_store.queue.items.iter().position(|i| i.id == rid)
@@ -2368,7 +2370,7 @@ fn handle_appstore_key(
                         Some(LeftRowKind::App(_)) => {
                             ss.focus = AppStoreFocus::RightPane;
                             ss.in_right_actions = true;
-                            ss.right_action_cursor = 0;
+                            ss.focus_action(0);
                             ss.right_scroll = 0;
                         }
                         _ => {}
@@ -2402,8 +2404,7 @@ fn handle_appstore_key(
                     }
                     Action::Right => {
                         if ss.queue_visible() {
-                            ss.focus = AppStoreFocus::Queue;
-                            ss.queue.clamp_cursor();
+                            ss.focus_queue();
                         }
                     }
                     _ => {}
@@ -2422,31 +2423,19 @@ fn handle_appstore_key(
                 let app_meta = ss.selected_app_key().and_then(|k| registered_apps.get(k));
                 let count = app_store::page::action_count(&status, app_meta);
                 match action {
-                    Action::Up => {
-                        // The top action is the ceiling; scroll the details instead
-                        // so the metadata above it can still be read.
-                        if ss.right_action_cursor > 0 {
-                            ss.right_action_cursor -= 1;
-                            ss.ensure_action_visible();
-                        } else if ss.right_scroll > 0 {
-                            ss.right_scroll -= 1;
-                        }
-                    }
+                    Action::Up => ss.details_up(),
                     Action::Down => {
-                        if ss.right_action_cursor < count.saturating_sub(1) {
-                            ss.right_action_cursor += 1;
-                            ss.ensure_action_visible();
-                        } else if ss.terminal_visible() {
+                        if !ss.details_down(count) && ss.terminal_visible() {
                             // Past the last action, drop into the terminal below
                             ss.focus = AppStoreFocus::Terminal;
                         }
                     }
                     Action::Right => {
                         if ss.queue_visible() {
-                            ss.focus = AppStoreFocus::Queue;
-                            ss.queue.clamp_cursor();
+                            ss.focus_queue();
                         }
                     }
+                    Action::Enter if ss.on_details_toggle() => ss.toggle_details(),
                     Action::Enter => {
                         handle_appstore_action(state, registered_apps);
                     }
@@ -2460,7 +2449,7 @@ fn handle_appstore_key(
                 match action {
                     Action::Down => {
                         ss.in_right_actions = true;
-                        ss.right_action_cursor = 0;
+                        ss.focus_action(0);
                     }
                     Action::Up => {
                         if ss.right_scroll > 0 {
@@ -2469,7 +2458,7 @@ fn handle_appstore_key(
                     }
                     Action::Enter => {
                         ss.in_right_actions = true;
-                        ss.right_action_cursor = 0;
+                        ss.focus_action(0);
                     }
                     Action::Back | Action::Left => {
                         ss.focus = AppStoreFocus::LeftPane;
@@ -2489,8 +2478,7 @@ fn handle_appstore_key(
                     }
                     Action::Down | Action::Right => {
                         if ss.queue_visible() {
-                            ss.focus = AppStoreFocus::Queue;
-                            ss.queue.clamp_cursor();
+                            ss.focus_queue();
                         }
                     }
                     Action::Left => {
@@ -2520,8 +2508,7 @@ fn handle_appstore_key(
                     if cur >= max && ss.queue_minimised() {
                         // The queue's collapsed line sits directly below
                         ss.snap_terminal_to_bottom();
-                        ss.focus = AppStoreFocus::Queue;
-                        ss.queue.clamp_cursor();
+                        ss.focus_queue();
                     } else {
                         ss.terminal_scroll = (cur + 1).min(max);
                         ss.terminal_follow = ss.terminal_scroll >= max;
@@ -2538,8 +2525,7 @@ fn handle_appstore_key(
                 Action::Right => {
                     if ss.queue_visible() {
                         ss.snap_terminal_to_bottom();
-                        ss.focus = AppStoreFocus::Queue;
-                        ss.queue.clamp_cursor();
+                        ss.focus_queue();
                     }
                 }
                 Action::Back => {
@@ -2659,7 +2645,7 @@ fn handle_appstore_key(
     }
 }
 
-/// Retry a failed queue job. A failed install reopens the location picker so the
+/// Retry a failed or cancelled queue job. An install reopens the location picker so the
 /// user can choose a different source; uninstalls just go back on the queue as-is.
 fn start_queue_retry(
     state: &mut TuiosState,
@@ -2672,8 +2658,8 @@ fn start_queue_retry(
         Some(i) => (i.id, i.key.clone(), i.op, i.status),
         None => return,
     };
-    if status != QueueStatus::Failed {
-        state.popup = Some(("Only failed jobs can be retried".to_string(), Instant::now()));
+    if !status.can_retry() {
+        state.popup = Some(("Only failed or cancelled jobs can be retried".to_string(), Instant::now()));
         return;
     }
 
@@ -2701,11 +2687,16 @@ fn start_queue_retry(
     let methods = app_store::actions::retry_install_methods(&meta);
     let failed = app_store::actions::failed_install_methods(&meta);
 
+    let cancelled = status == QueueStatus::Cancelled;
     let ss = &mut state.app_store;
-    ss.install_location_cursor = methods.iter().position(|m| !failed.contains(m)).unwrap_or(0);
+    // A cancelled source may still work, so offer it again first
+    ss.install_location_cursor = methods
+        .iter()
+        .position(|m| if cancelled { *m == location } else { !failed.contains(m) })
+        .unwrap_or(0);
     ss.available_install_methods = methods;
     ss.install_dialog_failed = failed;
-    ss.install_dialog_note = Some(format!("✗ {} failed last time", location.label()));
+    ss.install_dialog_note = (!cancelled).then(|| format!("✗ {} failed last time", location.label()));
     ss.pending_install_key = Some(key);
     ss.retry_item_id = Some(id);
     ss.queue.item_focused = false;
@@ -3077,7 +3068,9 @@ fn start_queue_item(
     let ok_flag = state.app_store.thread_success.clone();
     let warning = state.app_store.thread_warning.clone();
 
+    let mut cancel = std::sync::Arc::default();
     if let Some(item) = state.app_store.queue.item_by_id_mut(id) {
+        cancel = item.cancel.clone();
         item.push_log(format!(
             "▸ {}ing {} {} {}",
             op.verb(),
@@ -3094,7 +3087,7 @@ fn start_queue_item(
                 key,
                 op.target_label()
             ));
-            app_store::actions::spawn_install(location, &key, &meta, output, done, ok_flag);
+            app_store::actions::spawn_install(location, &key, &meta, output, done, ok_flag, cancel);
         }
         QueueOp::Uninstall { path, downloads } => {
             let package = app_store::actions::resolve_package_name(&key, &meta);
@@ -3141,6 +3134,8 @@ fn finish_queue_item(
         .app_store
         .thread_success
         .load(std::sync::atomic::Ordering::Relaxed);
+    // An install that got finished before it could be stopped still counts as installed
+    let cancelled = !succeeded && state.app_store.queue.items[idx].is_cancelling();
     let warning = state
         .app_store
         .thread_warning
@@ -3229,6 +3224,9 @@ fn finish_queue_item(
                     }
                 }
                 state.app_store.failed_installs.remove(&key);
+            } else if cancelled {
+                // Nothing went wrong with this install method, so it stays on offer
+                logging::info(&format!("App Store: install of {} cancelled ({})", key, op.target_label()));
             } else {
                 logging::error(&format!("App Store: install failed for {}", key));
                 state.app_store.failed_installs.insert(key.clone());
@@ -3271,7 +3269,11 @@ fn finish_queue_item(
 
     if let Some(item) = state.app_store.queue.item_by_id_mut(id) {
         item.extend_log(log_extra);
-        item.status = if succeeded { QueueStatus::Done } else { QueueStatus::Failed };
+        item.status = match (succeeded, cancelled) {
+            (true, _) => QueueStatus::Done,
+            (false, true) => QueueStatus::Cancelled,
+            (false, false) => QueueStatus::Failed,
+        };
         // A locked-file warning is a partial success worth surfacing on the row
         if succeeded && warning.is_some() {
             item.note = warning.clone();
@@ -3280,11 +3282,18 @@ fn finish_queue_item(
         }
         let verdict = if succeeded {
             format!("✓ {} {} complete", op.verb(), label)
+        } else if cancelled {
+            format!("⊘ {} {} cancelled", op.verb(), label)
         } else {
             format!("✗ {} {} failed", op.verb(), label)
         };
         item.push_log(verdict);
     }
+    if cancelled && state.app_store.queue.items[idx].clear_when_stopped {
+        state.app_store.queue.items.remove(idx);
+    }
+    // Cancel is no longer among the row's options
+    state.app_store.queue.clamp_cursor();
 
     state.app_store.install_statuses = app_store::actions::refresh_all_statuses(registered_apps);
     state.app_store.recompute_app_list_keeping_selection(registered_apps);
@@ -3666,7 +3675,7 @@ fn handle_browser_action(
             ss.focus_app(&target_key);
             ss.focus = crate::app_store::state::AppStoreFocus::RightPane;
             ss.in_right_actions = true;
-            ss.right_action_cursor = 0;
+            ss.focus_action(0);
         }
         _ => {}
     }
@@ -3780,21 +3789,12 @@ fn run_app() -> Exit {
     if let Some(meta) = dashboards.get(&default_dashboard) {
         let dash_type = meta.get("type").and_then(|t| t.as_str()).unwrap_or("");
         if dash_type == "installed" {
-            let source = meta.get("source").and_then(|s| s.as_str()).unwrap_or("global");
-            let cmd: Vec<String> = if source == "local" {
-                let local_bin = format!("downloads/dashboards/{}/target/release/{}", default_dashboard, default_dashboard);
-                if std::path::Path::new(&local_bin).exists() {
-                    vec![local_bin]
-                } else {
-                    meta.get("cmd").and_then(|c| c.as_array())
-                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                        .unwrap_or_default()
-                }
-            } else {
-                meta.get("cmd").and_then(|c| c.as_array())
-                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                    .unwrap_or_default()
-            };
+            let cmd = app_store::actions::resolve_launch_cmd(
+                &default_dashboard,
+                "Dashboard",
+                registered_apps.get(&default_dashboard),
+                Some(meta),
+            );
             let label = meta.get("label").and_then(|v| v.as_str()).unwrap_or(&default_dashboard).to_string();
             if !cmd.is_empty() {
                 sessions.launch_pty(&default_dashboard, &label, SessionKind::Dashboard, &cmd);
@@ -3820,6 +3820,7 @@ fn run_app() -> Exit {
             );
             let style = settings::pages::boot::style(&s);
             let colour = settings::pages::boot::colour(&s);
+            let solid = settings::pages::boot::solid(&s);
             let logo = settings::pages::boot::logo(&s);
             let reveal = settings::pages::boot::direction(&s);
             let duration = settings::pages::boot::duration(&s);
@@ -3829,6 +3830,7 @@ fn run_app() -> Exit {
                 boot_animation::Options {
                     style: &style,
                     colour: &colour,
+                    solid,
                     logo: &logo,
                     reveal: &reveal,
                     duration: &duration,
@@ -4439,15 +4441,14 @@ fn run_app() -> Exit {
             if ss.focus == AppStoreFocus::Terminal {
                 ss.snap_terminal_to_bottom();
             }
-            ss.focus = match ss.focus {
-                AppStoreFocus::Terminal => AppStoreFocus::Queue,
+            match ss.focus {
+                AppStoreFocus::Terminal => ss.focus_queue(),
                 AppStoreFocus::Queue => {
                     ss.in_right_actions = true;
-                    AppStoreFocus::RightPane
+                    ss.focus = AppStoreFocus::RightPane;
                 }
-                _ => AppStoreFocus::Terminal,
-            };
-            ss.queue.clamp_cursor();
+                _ => ss.focus = AppStoreFocus::Terminal,
+            }
             continue;
         }
 
@@ -5074,6 +5075,7 @@ fn run_app() -> Exit {
     if let Some(job) = state.settings.dev.job.as_ref().filter(|j| j.is_running()) {
         job.cancel_and_wait();
     }
+    state.app_store.stop_install_and_wait();
 
     // Embedded apps die with tuiOS; apps in their own windows carry on
     sessions.shutdown_all();
@@ -5212,4 +5214,151 @@ fn render_exit_confirm(frame: &mut Frame, area: Rect, state: &TuiosState) {
     hits::spans(inner, lines.len(), &buttons, |i| (i != 1).then_some(hits::Target::ExitConfirm(i / 2)));
     lines.push(Line::from(buttons));
     frame.render_widget(Paragraph::new(lines), inner);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app_store::queue::{QueueOp, QueueStatus};
+    use crate::app_store::state::{AppStoreFocus, InstallLocation};
+
+    #[test]
+    fn compact_details_unfold_for_one_app_at_a_time() {
+        use crate::app_store::state::LeftRowKind;
+        use ratatui::{backend::TestBackend, Terminal};
+
+        let app = |label: &str| {
+            serde_json::json!({
+                "label": label, "author": "Someone", "version": "1.0", "license": "MIT",
+                "category": "Other", "repository": "https://example.com", "description": "word ".repeat(120)
+            })
+        };
+        let registered = std::collections::HashMap::from([
+            ("one".to_string(), app("One")),
+            ("two".to_string(), app("Two")),
+        ]);
+        let mut state = TuiosState::new(String::new());
+        state.app_store.left_visible_rows = vec![LeftRowKind::App("one".into()), LeftRowKind::App("two".into())];
+        // What is on screen, and the text the cursor is on
+        let draw = |state: &TuiosState, compact: bool| {
+            let mut terminal = Terminal::new(TestBackend::new(60, 14)).unwrap();
+            terminal
+                .draw(|f| {
+                    app_store::page::render_right_pane(
+                        f, f.area(), &state.app_store, &registered, Color::Cyan, true, compact,
+                    )
+                })
+                .unwrap();
+            let cells = terminal.backend().buffer().content().to_vec();
+            let text = |on_cursor: bool| -> String {
+                cells.iter().filter(|c| !on_cursor || c.bg == Color::Cyan).map(|c| c.symbol()).collect()
+            };
+            (text(false), text(true).trim().to_string())
+        };
+        let press = |state: &mut TuiosState, action| {
+            handle_appstore_key(action, state, &registered);
+            draw(state, true)
+        };
+
+        let (screen, _) = draw(&state, false);
+        assert!(screen.contains("Author:") && !screen.contains("Details ]"));
+
+        let (screen, _) = draw(&state, true);
+        assert!(screen.contains("Show Details") && screen.contains("Status:"));
+        for hidden in ["Category:", "Author:", "Version:", "License:", "Repository:", "Description:"] {
+            assert!(!screen.contains(hidden), "{hidden}");
+        }
+
+        // The actions come first, with the row just above them
+        assert_eq!(press(&mut state, Action::Enter).1, "[ Install ]");
+        assert_eq!(press(&mut state, Action::Up).1, "[ ▸ Show Details ]");
+        let (screen, cursor) = press(&mut state, Action::Enter);
+        assert!(screen.contains("Author:"));
+        assert_eq!(cursor, "[ ▾ Hide Details ]");
+
+        // The description is taller than the pane: it scrolls by before the cursor moves on
+        let mut presses = 0;
+        while press(&mut state, Action::Down).1 != "[ Install ]" {
+            presses += 1;
+            assert!(presses < 40);
+        }
+        assert!(presses > 1);
+        while press(&mut state, Action::Up).1 != "[ ▾ Hide Details ]" {
+            presses -= 1;
+            assert!(presses > 0);
+        }
+
+        // Another app starts folded
+        press(&mut state, Action::Left);
+        let (screen, _) = press(&mut state, Action::Down);
+        assert!(screen.contains("Two") && screen.contains("Show Details"));
+    }
+
+    #[test]
+    fn coming_back_from_a_job_log_lands_in_the_queue_list() {
+        let mut state = TuiosState::new(String::new());
+        for key in ["a", "b"] {
+            state.app_store.queue.enqueue(key, key, QueueOp::Install(InstallLocation::Global)).unwrap();
+        }
+        state.app_store.focus_queue();
+        let mut press = |action| {
+            handle_appstore_key(action, &mut state, &Default::default());
+            let ss = &state.app_store;
+            (ss.focus, ss.queue.item_focused, ss.queue.cursor)
+        };
+        assert_eq!(press(Action::Enter), (AppStoreFocus::Queue, true, 0));
+        // View Log is the first option
+        assert_eq!(press(Action::Enter).0, AppStoreFocus::Terminal);
+        assert_eq!(press(Action::Right), (AppStoreFocus::Queue, false, 0));
+        assert_eq!(press(Action::Down), (AppStoreFocus::Queue, false, 1));
+    }
+
+    #[test]
+    fn clearing_the_queue_stops_the_running_install_and_drops_its_row() {
+        use crate::app_store::state::ConfirmAction;
+
+        let clear = |op, succeeded: bool| {
+            let mut state = TuiosState::new(String::new());
+            for key in ["no-such-app-1", "no-such-app-2"] {
+                state.app_store.queue.enqueue(key, key, op).unwrap();
+            }
+            state.app_store.queue.start_next().unwrap();
+            state.app_store.confirm_dialog = Some(ConfirmAction::ClearQueue);
+            handle_appstore_key(Action::Enter, &mut state, &Default::default());
+
+            // Only the running job is left, until it has stopped
+            assert_eq!(state.app_store.queue.items.len(), 1);
+            let cancelling = state.app_store.queue.items[0].is_cancelling();
+            state.app_store.thread_success.store(succeeded, std::sync::atomic::Ordering::Relaxed);
+            finish_queue_item(&mut state, &mut Default::default());
+            (cancelling, state.app_store.queue.items.first().map(|i| i.status))
+        };
+        let install = QueueOp::Install(InstallLocation::Global);
+        assert_eq!(clear(install, false), (true, None));
+        // Installed before it could be stopped: the row stays to say so
+        assert_eq!(clear(install, true), (true, Some(QueueStatus::Done)));
+        assert_eq!(clear(QueueOp::DownloadReadmes, true), (false, Some(QueueStatus::Done)));
+    }
+
+    #[test]
+    fn a_cancelled_install_is_not_treated_as_a_failed_one() {
+        // Not a registered app, so nothing is written to the config files
+        let key = "no-such-app-for-this-test";
+        let finish = |cancel: bool, succeeded: bool| {
+            let mut state = TuiosState::new(String::new());
+            let queue = &mut state.app_store.queue;
+            queue.enqueue(key, "App", QueueOp::Install(InstallLocation::Global)).unwrap();
+            queue.start_next().unwrap();
+            if cancel {
+                queue.cancel(0).unwrap();
+            }
+            state.app_store.thread_success.store(succeeded, std::sync::atomic::Ordering::Relaxed);
+            finish_queue_item(&mut state, &mut Default::default());
+            (state.app_store.queue.items[0].status, state.app_store.failed_installs.contains(key))
+        };
+        assert_eq!(finish(true, false), (QueueStatus::Cancelled, false));
+        assert_eq!(finish(false, false), (QueueStatus::Failed, true));
+        // Cancelled too late: it is installed, so say so
+        assert_eq!(finish(true, true), (QueueStatus::Done, false));
+    }
 }

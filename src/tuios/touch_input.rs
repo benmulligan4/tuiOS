@@ -668,7 +668,13 @@ fn tap_store(target: StoreTap, one_tap: bool, c: &mut Ctx) -> Vec<KeyEvent> {
         StoreTap::Action(i) => {
             ss.focus = AppStoreFocus::RightPane;
             ss.in_right_actions = true;
-            ss.right_action_cursor = i;
+            ss.focus_action(i);
+            enter
+        }
+        StoreTap::DetailsToggle => {
+            ss.focus = AppStoreFocus::RightPane;
+            ss.in_right_actions = true;
+            ss.details_toggle_focused = true;
             enter
         }
         StoreTap::Terminal => {
@@ -678,8 +684,7 @@ fn tap_store(target: StoreTap, one_tap: bool, c: &mut Ctx) -> Vec<KeyEvent> {
             if was || ss.terminal_minimised() { enter } else { Vec::new() }
         }
         StoreTap::Queue => {
-            ss.focus = AppStoreFocus::Queue;
-            ss.queue.clamp_cursor();
+            ss.focus_queue();
             if ss.queue_minimised() { enter } else { Vec::new() }
         }
         StoreTap::QueueRow(i) => {
@@ -694,8 +699,7 @@ fn tap_store(target: StoreTap, one_tap: bool, c: &mut Ctx) -> Vec<KeyEvent> {
             enter
         }
         StoreTap::QueueKey(ch) => {
-            ss.focus = AppStoreFocus::Queue;
-            ss.queue.clamp_cursor();
+            ss.focus_queue();
             vec![key(KeyCode::Char(ch))]
         }
         StoreTap::Confirm(i) => {

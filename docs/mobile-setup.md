@@ -74,7 +74,7 @@ pkg install rust git python clang make pkg-config openssl binutils
 ```
 
 `cargo install` puts App Store apps in `~/.cargo/bin`, which is not on Termux's `PATH`
-by default. Add it so tuiOS can launch them:
+by default. tuiOS finds them there anyway; add it if you also want to run them yourself:
 
 ```sh
 echo 'export PATH="$HOME/.cargo/bin:$PATH"' >> ~/.bashrc
@@ -210,7 +210,7 @@ cd ~/tuios && git pull && cargo build --release
 | Problem | Fix |
 | --- | --- |
 | `Permission denied` when running the binary | You built in shared storage. Clone into `~` instead. |
-| An App Store app installed but won't launch | Make sure `~/.cargo/bin` is on `PATH` (step 2), then restart tuiOS. |
+| An App Store app installed but won't launch | Open **Logs** in tuiOS: the "did not start" line gives the reason. |
 | `linker cc not found` or missing headers during an install | Run `pkg install clang binutils pkg-config`, plus whatever library the error names. |
 | The build is killed, or Termux closes during a compile | Use `cargo build --release -j 2` and close other apps. |
 | The Network tab says "Install the Termux:API add-on" or "Termux:API app not responding" | Install the Termux:API app *and* run `pkg install termux-api`. |

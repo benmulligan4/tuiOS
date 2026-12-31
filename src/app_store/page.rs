@@ -69,6 +69,7 @@ pub fn render(
         crate::settings::persistence::get_str(&settings, "appearance.accent_color", "Cyan");
     let btype = crate::settings::pages::appearance::border_type_from_name(&border_name);
     let accent = crate::settings::pages::appearance::color_from_name(&accent_name);
+    let compact = crate::settings::persistence::get_bool(&settings, "appearance.compact_app_details", false);
 
     // No outer container border here — the pane borders are the only frame, so the
     // App Store does not end up with two nested boxes.
@@ -156,7 +157,7 @@ pub fn render(
                 page_label(pane_block(details_title, right_focused, btype, accent)),
                 right_sections[0],
             );
-            render_right_pane(frame, right_sections[0], state, registered, accent, right_focused);
+            render_right_pane(frame, right_sections[0], state, registered, accent, right_focused, compact);
             if right_focused {
                 let title = Rect { height: 1, width: details_title.len() as u16 + 1, ..right_sections[0] };
                 hits::button(title, Target::Key(hits::key(crossterm::event::KeyCode::Char('m'))));
@@ -212,7 +213,7 @@ pub fn render(
             page_label(pane_block(" Details ", right_focused, btype, accent)),
             full_right_area,
         );
-        render_right_pane(frame, full_right_area, state, registered, accent, right_focused);
+        render_right_pane(frame, full_right_area, state, registered, accent, right_focused, compact);
     }
 
     // Render overlay dialogs
@@ -538,15 +539,18 @@ fn render_left_pane(
     frame.render_widget(Paragraph::new(lines), area);
 }
 
-fn render_right_pane(
+/// `compact` folds the description and metadata away behind a Show/Hide row.
+pub(crate) fn render_right_pane(
     frame: &mut Frame,
     area: Rect,
     state: &AppStoreState,
     registered: &HashMap<String, Value>,
     accent: Color,
     focused: bool,
+    compact: bool,
 ) {
     let right_inner = area.inner(Margin { horizontal: 2, vertical: 1 });
+    state.details_toggle_line.set(None);
 
     let selected_key = match state.selected_app_key() {
         Some(k) => k.clone(),
@@ -645,42 +649,61 @@ fn render_right_pane(
     }
     lines.push(Line::from(""));
 
-    // Metadata grid
-    lines.push(Line::from(vec![
-        Span::styled("  Category:    ", label_style),
-        Span::styled(category, value_style),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("  Author:      ", label_style),
-        Span::styled(author, value_style),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("  Version:     ", label_style),
-        Span::styled(version, value_style),
-    ]));
-    lines.push(Line::from(vec![
-        Span::styled("  License:     ", label_style),
-        Span::styled(license, value_style),
-    ]));
-    if !is_builtin {
-        lines.push(Line::from(vec![
-            Span::styled("  Repository:  ", label_style),
-            Span::styled(repository, accent_style),
-        ]));
+    let in_actions = state.focus == AppStoreFocus::RightPane && state.in_right_actions;
+    let unfolded = !compact || state.details_expanded.as_ref() == Some(&selected_key);
+    if compact {
+        state.details_toggle_line.set(Some(lines.len()));
+        let text = if unfolded { "  [ ▾ Hide Details ]" } else { "  [ ▸ Show Details ]" };
+        let style = if in_actions && state.on_details_toggle() {
+            Style::default().fg(Color::Black).bg(Color::Cyan)
+        } else {
+            accent_style
+        };
+        lines.push(Line::from(Span::styled(text, style)));
+        if !unfolded {
+            lines.push(Line::from(""));
+        }
     }
-    lines.push(Line::from(""));
+    let on_toggle = state.on_details_toggle();
 
-    // Description
-    lines.push(Line::from(Span::styled("  Description:", label_style)));
-    // Word-wrap description
-    let max_width = right_inner.width.saturating_sub(4) as usize;
-    for desc_line in wrap_text(description, max_width) {
-        lines.push(Line::from(Span::styled(
-            format!("  {}", desc_line),
-            value_style,
-        )));
+    if unfolded {
+        // Metadata grid
+        lines.push(Line::from(vec![
+            Span::styled("  Category:    ", label_style),
+            Span::styled(category, value_style),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("  Author:      ", label_style),
+            Span::styled(author, value_style),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("  Version:     ", label_style),
+            Span::styled(version, value_style),
+        ]));
+        lines.push(Line::from(vec![
+            Span::styled("  License:     ", label_style),
+            Span::styled(license, value_style),
+        ]));
+        if !is_builtin {
+            lines.push(Line::from(vec![
+                Span::styled("  Repository:  ", label_style),
+                Span::styled(repository, accent_style),
+            ]));
+        }
+        lines.push(Line::from(""));
+
+        // Description
+        lines.push(Line::from(Span::styled("  Description:", label_style)));
+        // Word-wrap description
+        let max_width = right_inner.width.saturating_sub(4) as usize;
+        for desc_line in wrap_text(description, max_width) {
+            lines.push(Line::from(Span::styled(
+                format!("  {}", desc_line),
+                value_style,
+            )));
+        }
+        lines.push(Line::from(""));
     }
-    lines.push(Line::from(""));
 
     // Install status
     let via_git = !is_builtin && super::actions::installed_via_git(&selected_key, category);
@@ -730,7 +753,6 @@ fn render_right_pane(
     // Action buttons
     lines.push(Line::from(Span::styled("  Actions:", label_style)));
 
-    let in_actions = state.focus == AppStoreFocus::RightPane && state.in_right_actions;
     let mut action_idx: usize = 0;
     // Line index of every action button, so key handling can scroll it into view
     let mut action_lines: Vec<usize> = Vec::new();
@@ -738,7 +760,7 @@ fn render_right_pane(
     macro_rules! push_action {
         ($text:expr, $base:expr) => {{
             action_lines.push(lines.len());
-            let style = if in_actions && state.right_action_cursor == action_idx {
+            let style = if in_actions && !on_toggle && state.right_action_cursor == action_idx {
                 Style::default().fg(Color::Black).bg(Color::Cyan)
             } else {
                 $base
@@ -942,6 +964,11 @@ fn finish_right_pane(
         let width = (lines[line].width() as u16).min(row.width);
         hits::button(Rect { width, ..row }, Target::Store(StoreTap::Action(i)));
     }
+    if let Some(line) = state.details_toggle_line.get().filter(|l| (scroll..end).contains(l)) {
+        let row = hits::line(right_inner, line - scroll);
+        let width = (lines[line].width() as u16).min(row.width);
+        hits::button(Rect { width, ..row }, Target::Store(StoreTap::DetailsToggle));
+    }
     *state.right_action_lines.borrow_mut() = action_lines;
 
     let visible_lines: Vec<Line> = if total_lines > visible_height {
@@ -999,8 +1026,8 @@ fn details_bar_label(state: &AppStoreState, registered: &HashMap<String, Value>)
 fn terminal_bar_label(state: &AppStoreState) -> String {
     match state.queue.running() {
         Some(item) => format!(
-            "Terminal Output — ▸ {}ing {}",
-            item.op.verb(),
+            "Terminal Output — ▸ {} {}",
+            item.progress_verb(),
             item.label
         ),
         None => format!("Terminal Output — {} lines", state.visible_log().len()),
@@ -1038,8 +1065,8 @@ fn render_terminal_panel(
                 .map(|(i, n)| format!("  ({} of {})", i, n))
                 .unwrap_or_default();
             format!(
-                " ▸ {}ing {} {} {}{} ",
-                item.op.verb(),
+                " ▸ {} {} {} {}{} ",
+                item.progress_verb(),
                 item.label,
                 item.op.arrow(),
                 item.op.target_label(),
@@ -1053,7 +1080,7 @@ fn render_terminal_panel(
                 item.label,
                 item.op.arrow(),
                 item.op.target_label(),
-                item.status.label()
+                item.status_label()
             ),
             None => " Terminal Output ".to_string(),
         },
@@ -1225,6 +1252,7 @@ fn render_queue_panel(
             QueueStatus::Running => Color::Yellow,
             QueueStatus::Done => Color::Green,
             QueueStatus::Failed => Color::Red,
+            QueueStatus::Cancelled => Color::Magenta,
         };
         let style = if expanded {
             Style::default().fg(Color::Black).bg(base).add_modifier(Modifier::BOLD)
@@ -1242,7 +1270,7 @@ fn render_queue_panel(
             "{}{} {} {}",
             marker,
             item.status.glyph(),
-            item.op.verb(),
+            if item.is_cancelling() { "Cancelling" } else { item.op.verb() },
             item.label
         );
         let right = format!("{} {} ", item.op.arrow(), item.op.target_label());
@@ -1257,7 +1285,7 @@ fn render_queue_panel(
 
         if expanded {
             lines.push(Line::from(Span::styled(
-                format!("     {} — {}", item.op.destination_phrase(), item.status.label()),
+                format!("     {} — {}", item.op.destination_phrase(), item.status_label()),
                 Style::default().fg(base),
             )));
             if item.status == QueueStatus::Failed {
@@ -1330,7 +1358,13 @@ fn render_confirm_dialog(frame: &mut Frame, area: Rect, state: &AppStoreState) {
     let (title, msg, accent) = match confirm {
         ConfirmAction::ClearQueue => (
             " Clear Install Queue ",
-            "Clear finished jobs and cancel everything still pending?".to_string(),
+            match state.queue.running().filter(|i| i.op.is_install()) {
+                Some(item) => format!(
+                    "Stop installing {}, cancel everything still pending and clear finished jobs?",
+                    item.label
+                ),
+                None => "Clear finished jobs and cancel everything still pending?".to_string(),
+            },
             Color::Yellow,
         ),
         ConfirmAction::UninstallChoose(n) => {

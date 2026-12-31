@@ -510,7 +510,11 @@ impl Sessions {
 
     fn start_pty(&self, label: &str, cmd: &[String]) -> Option<InstalledDashboard> {
         let (cols, rows) = self.container_size;
-        InstalledDashboard::start(label, cmd, cols, rows, config::load().scrollback)
+        // PTYs start in the home directory, where a relative downloads/ path means nothing
+        let cmd = actions::absolutize(cmd);
+        InstalledDashboard::start(label, &cmd, cols, rows, config::load().scrollback)
+            .inspect_err(|e| logging::error(&format!("{} did not start: {}", label, e.replace('\n', " "))))
+            .ok()
     }
 
     pub fn launch_pty(&mut self, key: &str, label: &str, kind: Kind, cmd: &[String]) -> Option<SessionId> {

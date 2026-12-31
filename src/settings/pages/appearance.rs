@@ -29,6 +29,7 @@ enum Row {
     Dashboard,
     Border,
     NewWindow,
+    AppDetails,
     BootSettings,
 }
 
@@ -48,6 +49,7 @@ fn rows() -> Vec<Row> {
         Row::Dashboard,
         Row::Border,
         Row::NewWindow,
+        Row::AppDetails,
         Row::BootSettings,
     ]
 }
@@ -147,6 +149,10 @@ fn label_value(row: Row, s: &Value) -> (&'static str, String) {
                 "Close tuiOS while running".into()
             },
         ),
+        Row::AppDetails => (
+            "App Store Details",
+            if persistence::get_bool(s, "appearance.compact_app_details", false) { "Compact".into() } else { "Expanded".into() },
+        ),
         Row::BootSettings => ("Boot Up Animation", "Open ›".into()),
     }
 }
@@ -156,12 +162,14 @@ fn enabled(on: bool) -> String {
 }
 
 pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, editing: bool) {
-    let settings = persistence::load();
+    render_rows(frame, area, cursor, editing, &persistence::load());
+}
 
+fn render_rows(frame: &mut Frame, area: Rect, cursor: usize, editing: bool, settings: &Value) {
     let value_style = Style::default().fg(Color::White);
     let mut lines: Vec<Line> = Vec::new();
     for (i, row) in rows().iter().enumerate() {
-        let (label, value) = label_value(*row, &settings);
+        let (label, value) = label_value(*row, settings);
         let is_active = i == cursor;
         let prefix = if is_active { "  » " } else { "    " };
         let style = if is_active {
@@ -169,21 +177,24 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, edit
         } else {
             value_style
         };
-        // For multi-option items in edit mode, show ◄ value ►
-        super::hit_row(area, lines.len(), i, (is_active && editing && row.cycles()).then_some(26));
-        if is_active && editing && row.cycles() {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}{:<26}", prefix, label), style),
-                Span::styled("  ◄ ", Style::default().fg(Color::Yellow)),
-                Span::styled(value, Style::default().fg(Color::White)),
-                Span::styled(" ►", Style::default().fg(Color::Yellow)),
-            ]));
-        } else {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}{:<26}", prefix, label), style),
-                Span::styled(format!("  {}", value), style),
-            ]));
+        let mut spans = vec![Span::styled(format!("{}{:<26}", prefix, label), style)];
+        // A colour swatch sits between the label and the value
+        let mut label_w = 26;
+        if *row == Row::Accent {
+            spans.push(Span::styled("  ■", Style::default().fg(color_from_name(&value))));
+            label_w = 29;
         }
+        // For multi-option items in edit mode, show ◄ value ►
+        let changing = is_active && editing && row.cycles();
+        super::hit_row(area, lines.len(), i, changing.then_some(label_w));
+        if changing {
+            spans.push(Span::styled("  ◄ ", Style::default().fg(Color::Yellow)));
+            spans.push(Span::styled(value, Style::default().fg(Color::White)));
+            spans.push(Span::styled(" ►", Style::default().fg(Color::Yellow)));
+        } else {
+            spans.push(Span::styled(format!("  {}", value), style));
+        }
+        lines.push(Line::from(spans));
     }
 
     frame.render_widget(Paragraph::new(lines), area);
@@ -233,7 +244,7 @@ pub fn handle_cycle(cursor: usize, forward: bool) {
     persistence::save(&settings);
 }
 
-/// Handle Enter for binary-toggle items (Clock, Clock Format, Show Seconds).
+/// Handle Enter for binary-toggle items (Clock, Clock Format, App Store Details...).
 pub fn handle_enter(cursor: usize) {
     let mut settings = persistence::load();
     let row = match row_at(cursor) {
@@ -264,7 +275,42 @@ pub fn handle_enter(cursor: usize) {
                 if !current { "tuiOS stays open" } else { "tuiOS closes while running" }
             ));
         }
+        Row::AppDetails => {
+            let current = persistence::get_bool(&settings, "appearance.compact_app_details", false);
+            persistence::set(&mut settings, "appearance.compact_app_details", serde_json::Value::Bool(!current));
+            crate::utilities::logging::settings(&format!(
+                "App Store details: {}",
+                if !current { "compact" } else { "expanded" }
+            ));
+        }
         _ => {}
     }
     persistence::save(&settings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    #[test]
+    fn the_tuios_colour_shows_a_sample_of_itself() {
+        // The first row, and the colour of its swatch
+        let draw = |name: &str, editing: bool| {
+            let settings = serde_json::json!({ "appearance": { "accent_color": name } });
+            let mut terminal = Terminal::new(TestBackend::new(60, 10)).unwrap();
+            terminal.draw(|f| render_rows(f, f.area(), 0, editing, &settings)).unwrap();
+            let cells = terminal.backend().buffer().content().to_vec();
+            let swatches: Vec<Color> = cells.iter().filter(|c| c.symbol() == "■").map(|c| c.fg).collect();
+            let row: String = cells[..60].iter().map(|c| c.symbol()).collect();
+            (row.trim().to_string(), swatches)
+        };
+        let (row, swatches) = draw("Orange", false);
+        assert!(row.ends_with("■  Orange"), "{row}");
+        assert_eq!(swatches, [Color::Rgb(255, 140, 0)]);
+
+        let (row, swatches) = draw("Teal", true);
+        assert!(row.ends_with("■  ◄ Teal ►"), "{row}");
+        assert_eq!(swatches, [Color::Rgb(0, 178, 178)]);
+    }
 }

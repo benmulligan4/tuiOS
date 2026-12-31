@@ -36,6 +36,8 @@ const HOLD_MS: u64 = 600;
 pub struct Options<'a> {
     pub style: &'a str,
     pub colour: &'a str,
+    /// Which colour, when `colour` is Solid.
+    pub solid: &'a str,
     pub logo: &'a str,
     pub reveal: &'a str,
     pub duration: &'a str,
@@ -49,7 +51,7 @@ impl Options<'_> {
 
     fn look(&self) -> modern::Look {
         modern::Look {
-            tint: modern::Tint::from_name(self.colour),
+            tint: modern::Tint::from_name(self.colour, self.solid),
             logo: modern::Logo::from_name(self.logo),
             reveal: modern::Reveal::from_name(self.reveal),
             effect: self.effect,
