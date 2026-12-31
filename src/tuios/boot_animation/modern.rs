@@ -65,6 +65,25 @@ const SYNTHWAVE: Stops = &[(255, 0, 170), (150, 0, 255), (0, 220, 255)];
 const MATRIX: Stops = &[(0, 120, 30), (0, 255, 70), (190, 255, 190)];
 const EMBER: Stops = &[(255, 220, 120), (255, 90, 0), (150, 0, 0)];
 
+/// Colours for the Solid tint, in rainbow order.
+pub const SOLIDS: &[(&str, (u8, u8, u8))] = &[
+    ("Red", (255, 0, 0)),
+    ("Orange", (255, 140, 0)),
+    ("Yellow", (255, 230, 0)),
+    ("Green", (0, 220, 60)),
+    ("Teal", (0, 178, 178)),
+    ("Cyan", (0, 229, 255)),
+    ("Blue", (0, 90, 255)),
+    ("Purple", (148, 0, 211)),
+    ("Magenta", (255, 0, 255)),
+    ("Pink", (255, 105, 180)),
+];
+
+/// A colour from [`SOLIDS`], or the first one if the name isn't there.
+pub fn solid_rgb(name: &str) -> (u8, u8, u8) {
+    SOLIDS.iter().find(|(n, _)| *n == name).unwrap_or(&SOLIDS[0]).1
+}
+
 /// Direction a tint runs in.
 #[derive(Clone, Copy, PartialEq)]
 pub enum Axis {
@@ -86,6 +105,8 @@ impl Axis {
 pub enum Tint {
     /// Artwork left as-is, bar on the accent colour from Settings.
     None,
+    /// One colour throughout, bar included.
+    Solid((u8, u8, u8)),
     /// Hue wheel from `start` degrees, optionally drifting through the spectrum.
     Rainbow { axis: Axis, drift: bool, start: f32 },
     /// Fixed palette blended along an axis.
@@ -93,8 +114,10 @@ pub enum Tint {
 }
 
 impl Tint {
-    pub fn from_name(name: &str) -> Self {
+    /// `solid` is the colour to use when `name` is Solid.
+    pub fn from_name(name: &str, solid: &str) -> Self {
         match name.to_ascii_lowercase().as_str() {
+            "solid" => Self::Solid(solid_rgb(solid)),
             "rainbow dynamic" | "rainbow" => {
                 Self::Rainbow { axis: Axis::Across, drift: true, start: 0.0 }
             }
@@ -127,6 +150,7 @@ impl Tint {
     fn colour(self, x: u32, y: u32, width: f32, height: f32, phase: f32) -> (u8, u8, u8) {
         match self {
             Self::None => (255, 255, 255),
+            Self::Solid(rgb) => rgb,
             Self::Rainbow { axis, start, .. } => {
                 hue_to_rgb((start + phase + axis.at(x, y, width, height) * RAINBOW_SPAN) % 360.0)
             }
@@ -435,13 +459,14 @@ pub fn play(
     Ok(())
 }
 
-/// Only the drifting rainbow takes over the bar and status text; every other
-/// tint leaves them on the tuiOS colour.
+/// Only a solid colour and the drifting rainbow take over the bar and status text;
+/// every other tint leaves them on the tuiOS colour.
 pub(super) fn frame_accent(accent: Color, tint: Tint, tick: u64) -> Color {
-    if !tint.drifts() {
-        return accent;
-    }
-    let (r, g, b) = hue_to_rgb(tint.phase(tick));
+    let (r, g, b) = match tint {
+        Tint::Solid(rgb) => rgb,
+        _ if tint.drifts() => hue_to_rgb(tint.phase(tick)),
+        _ => return accent,
+    };
     Color::Rgb(r, g, b)
 }
 

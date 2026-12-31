@@ -80,6 +80,7 @@ pub fn factory_settings() -> Value {
             "intro_animation_enabled": true,
             "boot_animation_style": "Modern",
             "boot_animation_colour": "Default",
+            "boot_solid_colour": "Red",
             "boot_logo": "Static",
             "boot_reveal": "Center",
             "boot_duration": "Default",

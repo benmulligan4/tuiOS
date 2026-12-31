@@ -11,12 +11,14 @@ use ratatui::{
 use serde_json::Value;
 
 use crate::settings::persistence;
+use crate::tuios::boot_animation::modern::{solid_rgb, SOLIDS};
 
 use super::cycle_option;
 
 const STYLES: &[&str] = &["Modern", "Retro"];
 const COLOURS: &[&str] = &[
     "Default",
+    "Solid",
     "Rainbow Dynamic",
     "Rainbow Static",
     "Rainbow Vertical",
@@ -46,6 +48,7 @@ enum Row {
     Style,
     Duration,
     Colour,
+    SolidColour,
     Logo,
     Effect,
     Direction,
@@ -62,7 +65,11 @@ impl Row {
 fn rows(settings: &Value) -> Vec<Row> {
     let mut rows = vec![Row::Enabled, Row::Style, Row::Duration];
     if style(settings) == "Modern" {
-        rows.extend([Row::Colour, Row::Logo, Row::Effect]);
+        rows.push(Row::Colour);
+        if colour(settings) == "Solid" {
+            rows.push(Row::SolidColour);
+        }
+        rows.extend([Row::Logo, Row::Effect]);
         // Direction only means something while the reveal effect is on
         if effect(settings) {
             rows.push(Row::Direction);
@@ -90,6 +97,12 @@ pub fn colour(settings: &Value) -> String {
     }
     let legacy = persistence::get_str(settings, "appearance.boot_animation_style", "");
     if COLOURS.contains(&legacy.as_str()) { legacy } else { "Default".into() }
+}
+
+/// The colour used while Colour is set to Solid.
+pub fn solid(settings: &Value) -> &'static str {
+    let stored = persistence::get_str(settings, "appearance.boot_solid_colour", "");
+    SOLIDS.iter().find(|(name, _)| *name == stored).unwrap_or(&SOLIDS[0]).0
 }
 
 pub fn logo(settings: &Value) -> String {
@@ -128,6 +141,7 @@ fn label_value(row: Row, s: &Value) -> (&'static str, String) {
         Row::Style => ("Animation Style", style(s)),
         Row::Duration => ("Duration", duration(s)),
         Row::Colour => ("Colour", colour(s)),
+        Row::SolidColour => ("Solid Colour", solid(s).into()),
         Row::Logo => ("Logo", logo(s)),
         Row::Effect => (
             "Splash Effect",
@@ -156,20 +170,24 @@ pub fn render(frame: &mut Frame, area: Rect, cursor: usize, _scroll: usize, edit
         } else {
             value_style
         };
-        super::hit_row(area, lines.len(), i, (is_active && editing && row.cycles()).then_some(22));
-        if is_active && editing && row.cycles() {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}{:<22}", prefix, label), style),
-                Span::styled("  ◄ ", Style::default().fg(Color::Yellow)),
-                Span::styled(value, Style::default().fg(Color::White)),
-                Span::styled(" ►", Style::default().fg(Color::Yellow)),
-            ]));
-        } else {
-            lines.push(Line::from(vec![
-                Span::styled(format!("{}{:<22}", prefix, label), style),
-                Span::styled(format!("  {}", value), style),
-            ]));
+        let mut spans = vec![Span::styled(format!("{}{:<22}", prefix, label), style)];
+        // A colour swatch sits between the label and the value
+        let mut label_w = 22;
+        if *row == Row::SolidColour {
+            let (r, g, b) = solid_rgb(&value);
+            spans.push(Span::styled("  ■", Style::default().fg(Color::Rgb(r, g, b))));
+            label_w = 25;
         }
+        let changing = is_active && editing && row.cycles();
+        super::hit_row(area, lines.len(), i, changing.then_some(label_w));
+        if changing {
+            spans.push(Span::styled("  ◄ ", Style::default().fg(Color::Yellow)));
+            spans.push(Span::styled(value, Style::default().fg(Color::White)));
+            spans.push(Span::styled(" ►", Style::default().fg(Color::Yellow)));
+        } else {
+            spans.push(Span::styled(format!("  {}", value), style));
+        }
+        lines.push(Line::from(spans));
     }
 
     let list_h = (lines.len() as u16).min(area.height);
@@ -225,6 +243,7 @@ fn options(settings: &Value) -> crate::tuios::boot_animation::Options<'static> {
     crate::tuios::boot_animation::Options {
         style: fixed(style(settings), STYLES, "Modern"),
         colour: fixed(colour(settings), COLOURS, "Default"),
+        solid: solid(settings),
         logo: fixed(logo(settings), LOGOS, "Static"),
         reveal: fixed(direction(settings), DIRECTIONS, "Center"),
         duration: fixed(duration(settings), DURATIONS, "Default"),
@@ -258,6 +277,12 @@ pub fn handle_cycle(cursor: usize, forward: bool) {
             let current = colour(&settings);
             let next = cycle_option(&mut settings, "appearance.boot_animation_colour", COLOURS, &current, forward);
             crate::utilities::logging::settings(&format!("Boot colour set to {}", next));
+        }
+        Row::SolidColour => {
+            let names: Vec<&str> = SOLIDS.iter().map(|(name, _)| *name).collect();
+            let current = solid(&settings);
+            let next = cycle_option(&mut settings, "appearance.boot_solid_colour", &names, current, forward);
+            crate::utilities::logging::settings(&format!("Boot solid colour set to {}", next));
         }
         Row::Logo => {
             let current = logo(&settings);
@@ -321,4 +346,49 @@ pub fn handle_enter(cursor: usize) {
         _ => return,
     }
     persistence::save(&settings);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ratatui::{backend::TestBackend, Terminal};
+
+    fn settings(colour: &str, solid: &str) -> Value {
+        serde_json::json!({ "appearance": {
+            "boot_animation_colour": colour, "boot_solid_colour": solid, "boot_splash_effect": false
+        }})
+    }
+
+    #[test]
+    fn the_solid_colour_is_only_offered_while_colour_is_solid() {
+        assert!(rows(&settings("Solid", "Blue")).contains(&Row::SolidColour));
+        assert!(!rows(&settings("Aurora", "Blue")).contains(&Row::SolidColour));
+    }
+
+    #[test]
+    fn a_solid_boot_uses_one_colour_for_the_logo_and_the_bar() {
+        let draw = |colour: &str| {
+            let mut terminal = Terminal::new(TestBackend::new(100, 40)).unwrap();
+            let settings = settings(colour, "Magenta");
+            terminal
+                .draw(|f| crate::tuios::boot_animation::draw_preview(f, f.area(), Color::Green, options(&settings)))
+                .unwrap();
+            let cells = terminal.backend().buffer().content().to_vec();
+            let logo: Vec<(u8, u8, u8)> = cells
+                .iter()
+                .filter(|c| c.symbol().starts_with(|ch| ('\u{2801}'..='\u{28ff}').contains(&ch)))
+                .filter_map(|c| if let Color::Rgb(r, g, b) = c.fg { Some((r, g, b)) } else { None })
+                .collect();
+            let prompt = cells.iter().find(|c| c.symbol() == ">").unwrap().fg;
+            (logo, prompt)
+        };
+        let (logo, prompt) = draw("Solid");
+        assert_eq!(prompt, Color::Rgb(255, 0, 255));
+        // The artwork's shading stays, so the brightness varies but never the hue
+        assert!(logo.iter().all(|&(r, g, b)| g == 0 && r == b));
+        assert!(logo.iter().any(|&(r, ..)| r > 200));
+
+        // A gradient still leaves the bar on the tuiOS colour
+        assert_eq!(draw("Aurora").1, Color::Green);
+    }
 }

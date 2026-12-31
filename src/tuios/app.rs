@@ -3828,6 +3828,7 @@ fn run_app() -> Exit {
             );
             let style = settings::pages::boot::style(&s);
             let colour = settings::pages::boot::colour(&s);
+            let solid = settings::pages::boot::solid(&s);
             let logo = settings::pages::boot::logo(&s);
             let reveal = settings::pages::boot::direction(&s);
             let duration = settings::pages::boot::duration(&s);
@@ -3837,6 +3838,7 @@ fn run_app() -> Exit {
                 boot_animation::Options {
                     style: &style,
                     colour: &colour,
+                    solid,
                     logo: &logo,
                     reveal: &reveal,
                     duration: &duration,
