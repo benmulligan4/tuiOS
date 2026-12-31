@@ -33,7 +33,6 @@ pub enum Step {
     OpenStore,
     Browse,
     Details,
-    Search,
     Finish,
 }
 
@@ -41,13 +40,13 @@ use Step::*;
 
 const KEYBOARD: &[Step] = &[
     Welcome, Focus, Move, OpenMenu, OpenApp, Switcher, SwitchHome, SwitchBack, CloseApp, TaskManager,
-    LeaveTaskManager, OpenStore, Browse, Details, Search, Finish,
+    LeaveTaskManager, OpenStore, Browse, Details, Finish,
 ];
 
 /// There is no focus to move around by touch.
 const TOUCH: &[Step] = &[
     Welcome, OpenMenu, OpenApp, Switcher, SwitchHome, SwitchBack, CloseApp, TaskManager, LeaveTaskManager,
-    OpenStore, Browse, Details, Search, Finish,
+    OpenStore, Browse, Details, Finish,
 ];
 
 pub fn script(touch: bool) -> &'static [Step] {
@@ -133,6 +132,7 @@ fn ensure_app(t: &mut Tutorial, c: &mut Ctx) -> SessionId {
     });
     t.app = Some(id);
     t.app_label = label;
+    t.app_installed = false;
     id
 }
 
@@ -214,10 +214,6 @@ impl Step {
                 ss.focus = AppStoreFocus::RightPane;
                 ss.in_right_actions = true;
             }
-            Search => {
-                show_store(c);
-                clear_search(c.state);
-            }
         }
     }
 
@@ -246,10 +242,6 @@ impl Step {
                     && s.app_store.selected_app_key().is_some()
             }
             Details => !t.touch && in_store(s) && s.app_store.focus == AppStoreFocus::LeftPane,
-            Search if t.touch => in_store(s) && s.app_store.focus == AppStoreFocus::SearchBar,
-            Search => {
-                in_store(s) && !s.app_store.search_query.is_empty() && s.app_store.focus != AppStoreFocus::SearchBar
-            }
         }
     }
 
@@ -271,12 +263,37 @@ impl Step {
             CloseApp => app_shown(s) || s.active_page.is_none() && s.switcher.is_some(),
             TaskManager | OpenStore => is_home(s),
             LeaveTaskManager => in_task_manager(s) && s.switcher.is_none(),
-            Browse | Details | Search => in_store(s) && s.switcher.is_none() && !s.app_store.browser.active,
+            Browse | Details => in_store(s) && s.switcher.is_none() && !s.app_store.browser.active,
         }
     }
 }
 
 // ── What it says ─────────────────────────────────────────────────────────────
+
+// Keys that do the same job. The number pad works too, but isn't mentioned to keep this short.
+const OPEN: &[&str] = &["Enter", "E"];
+const BACK: &[&str] = &["Backspace", "Q"];
+const RIGHT: &[&str] = &["→", "D"];
+const LEFT_RIGHT: &[&str] = &["←/→", "A/D"];
+const UP_DOWN: &[&str] = &["↑/↓", "W/S"];
+const MOVE: &[&str] = &["the arrow keys", "WASD"];
+const MOVE_SHORT: &[&str] = &["Arrows", "WASD"];
+
+/// "Enter or E", without any the user has given another job in Button Mapping.
+fn any_of(keys: &[&str], taken: &[&str]) -> String {
+    let is = |key: &str, binding: &str| {
+        let name = match key {
+            "↑" => "Up",
+            "↓" => "Down",
+            "←" => "Left",
+            "→" => "Right",
+            _ => key,
+        };
+        name.eq_ignore_ascii_case(binding) || key == "WASD" && binding.len() == 1 && key.contains(binding)
+    };
+    let is_free = |keys: &&str| !keys.split('/').any(|key| taken.iter().any(|binding| is(key, binding)));
+    keys.iter().copied().filter(is_free).collect::<Vec<_>>().join(" or ")
+}
 
 #[derive(Default)]
 pub struct Text {
@@ -287,7 +304,7 @@ pub struct Text {
     /// several presses.
     pub task: String,
     /// How to answer the question.
-    pub hint: &'static str,
+    pub hint: String,
     /// (key or gesture, what it does)
     pub recap: Vec<(String, &'static str)>,
 }
@@ -313,6 +330,14 @@ impl<'a> View<'a> {
             switcher: tm::switcher_key(&s),
             task_manager: tm::task_manager_key(&s),
         }
+    }
+
+    fn keys(&self, keys: &[&str]) -> String {
+        any_of(keys, &[&self.toggle, &self.switcher, &self.task_manager])
+    }
+
+    fn choose(&self, what: &str) -> String {
+        format!("Highlight {} with {}, then press {}", what, self.keys(UP_DOWN), self.keys(OPEN))
     }
 
     /// The touch bar's Apps button is there and opens the switcher.
@@ -344,13 +369,13 @@ impl<'a> View<'a> {
         if s.focus != FocusTarget::Navbar {
             format!("Press {} to move to the navbar", self.toggle)
         } else if open {
-            format!("Highlight {} with ↑ ↓, then press Enter", row)
+            self.choose(row)
         } else if s.nav_expanded {
-            "Press Backspace to close this menu".into()
+            format!("Press {} to close this menu", self.keys(BACK))
         } else if s.nav_cursor == nav_index(self.nav, menu) && !s.task_bar.focused {
-            format!("Press Enter to open the {} menu", menu)
+            format!("Press {} to open the {} menu", self.keys(OPEN), menu)
         } else {
-            format!("Press ← or → until {} is highlighted", menu)
+            format!("Press {} until {} is highlighted", self.keys(LEFT_RIGHT), menu)
         }
     }
 
@@ -366,13 +391,7 @@ impl<'a> View<'a> {
     fn suggestion(&self) -> Option<(Target, String)> {
         let (label, action) = example(self.nav)?;
         let apps = children(self.nav, "Apps");
-        let open = |what: &str| {
-            if self.t.touch {
-                format!("Tap {}", what)
-            } else {
-                format!("Highlight {} with ↑ ↓, then press Enter", what)
-            }
-        };
+        let open = |what: &str| if self.t.touch { format!("Tap {}", what) } else { self.choose(what) };
         if let Some(category) = &self.state.nav_submenu {
             return match apps_in_category(apps, category).iter().position(|(_, a)| a == action) {
                 Some(row) => Some((Target::SubMenuRow(row), open(label))),
@@ -414,7 +433,6 @@ impl<'a> View<'a> {
             TaskManager if touch => vec![self.route_target("System", TASK_MANAGER)],
             LeaveTaskManager if touch => vec![Target::Bar(BarButton::Back)],
             OpenStore => vec![self.route_target("System", APP_STORE)],
-            Search => vec![Target::Store(StoreTap::Search)],
             _ => Vec::new(),
         }
     }
@@ -437,6 +455,7 @@ impl<'a> View<'a> {
         let touch = self.t.touch;
         let app = &self.t.app_label;
         let pick = |keys: &str, taps: &str| if touch { taps.to_string() } else { keys.to_string() };
+        let close = if self.t.app_installed { "Backspace".to_string() } else { self.keys(BACK) };
         let mut recap = Vec::new();
         let (title, body, task) = match self.t.step() {
             Welcome => {
@@ -447,11 +466,12 @@ impl<'a> View<'a> {
                            and find new ones in the App Store."
                         .into(),
                     task: "Would you like to do the tutorial?".into(),
-                    hint: if self.state.touch.cfg.on {
-                        "Tap an answer, or use ← → and Enter"
-                    } else {
-                        "← → to choose, Enter to select"
-                    },
+                    hint: format!(
+                        "{} with {}, then press {}",
+                        if self.state.touch.cfg.on { "Tap an answer. On a keyboard, choose" } else { "Choose" },
+                        self.keys(LEFT_RIGHT),
+                        self.keys(OPEN)
+                    ),
                     ..Text::default()
                 }
             }
@@ -464,16 +484,20 @@ impl<'a> View<'a> {
             ),
             Move => (
                 "Moving around",
-                "The arrow keys move the highlight everywhere in tuiOS. W A S D work too.".into(),
-                "Press → until Apps is highlighted".into(),
+                format!("Move the highlight with {}. They do the same thing throughout tuiOS.", self.keys(MOVE)),
+                format!("Press {} until Apps is highlighted", self.keys(RIGHT)),
             ),
             OpenMenu => (
                 "Opening things",
                 pick(
-                    "Enter opens whatever is highlighted, and Backspace goes back. E and Q do the same.",
+                    &format!(
+                        "Press {} to open whatever is highlighted, and {} to go back.",
+                        self.keys(OPEN),
+                        self.keys(BACK)
+                    ),
                     "Everything in tuiOS starts from the navbar. Tap an item to open it.",
                 ),
-                pick("Press Enter to open the Apps menu", "Tap Apps in the navbar"),
+                pick(&format!("Press {} to open the Apps menu", self.keys(OPEN)), "Tap Apps in the navbar"),
             ),
             OpenApp => (
                 "Opening an app",
@@ -485,7 +509,7 @@ impl<'a> View<'a> {
                 },
                 self.suggestion()
                     .map(|(_, task)| task)
-                    .unwrap_or_else(|| pick("Highlight an app, then press Enter", "Tap an app")),
+                    .unwrap_or_else(|| pick(&self.choose("an app"), "Tap an app")),
             ),
             Switcher => (
                 "Apps keep running",
@@ -498,29 +522,39 @@ impl<'a> View<'a> {
             ),
             SwitchHome => (
                 "Switching apps",
-                "Everything that's running is listed here, along with Home and the Task Manager.".into(),
-                pick("Highlight Home with ↑ ↓, then press Enter", "Tap Home"),
+                format!(
+                    "Everything that's running is listed here, along with Home and the Task Manager.{}",
+                    if touch { String::new() } else { format!(" Tab and {} move down the list too.", self.switcher) }
+                ),
+                pick(&self.choose("Home"), "Tap Home"),
             ),
             SwitchBack => (
                 "Going back to an app",
                 format!("{} is still running, just as you left it. Running apps have a ● in the Apps menu.", app),
                 match (self.state.switcher.is_some(), touch) {
                     (true, true) => format!("Tap {}", app),
-                    (true, false) => format!("Highlight {} with ↑ ↓, then press Enter", app),
+                    (true, false) => self.choose(app),
                     (false, _) => format!("{}, then choose {}", self.open_switcher(), app),
                 },
             ),
             CloseApp => (
                 "Closing an app",
-                "Close an app when you've finished with it, so it stops using memory.".into(),
+                format!(
+                    "Close an app when you've finished with it, so it stops using memory.{}",
+                    if touch || !self.t.app_installed {
+                        String::new()
+                    } else {
+                        format!(" Q won't close {}, because apps you install use that key themselves.", app)
+                    }
+                ),
                 if touch && self.state.switcher.is_some() {
                     format!("Tap ✕ beside {}", app)
                 } else if touch {
                     format!("{}, then tap ✕ beside {}", self.open_switcher(), app)
                 } else if self.state.focus == FocusTarget::Navbar {
-                    format!("Press {} to go back to {}, then Backspace", self.toggle, app)
+                    format!("Press {} to go back to {}, then {}", self.toggle, app, close)
                 } else {
-                    format!("Press Backspace to close {}", app)
+                    format!("Press {} to close {}", close, app)
                 },
             ),
             TaskManager => (
@@ -543,8 +577,8 @@ impl<'a> View<'a> {
                     .into(),
                 match (touch, self.state.task_manager.focus) {
                     (true, _) => "Tap ‹ Back to leave".into(),
-                    (_, TmFocus::Tabs) => "Press Backspace to leave".into(),
-                    _ => "Press Backspace to go up to the tabs, then again to leave".into(),
+                    (_, TmFocus::Tabs) => format!("Press {} to leave", self.keys(BACK)),
+                    _ => format!("Press {} to go up to the tabs, then again to leave", self.keys(BACK)),
                 },
             ),
             OpenStore => (
@@ -555,27 +589,14 @@ impl<'a> View<'a> {
             Browse => (
                 "The App Store",
                 "Apps are listed on the left by category. The selected app's details are on the right.".into(),
-                pick("Highlight an app with ↑ ↓, then press Enter", "Swipe to scroll the list, then tap an app"),
+                pick(&self.choose("an app"), "Swipe to scroll the list, then tap an app"),
             ),
             Details => (
                 "Installing an app",
                 "Apps you don't have yet show an Install button here. Installing builds the app on this device, \
                  so it can take a few minutes. It then appears in your Apps menu."
                     .into(),
-                pick("Press Backspace to go back to the list", "Tap Next when you're ready"),
-            ),
-            Search => (
-                "Finding an app",
-                "Search if you know what you want. For even more apps, try Browse Awesome Ratatui below it.".into(),
-                if touch {
-                    "Tap the search box".into()
-                } else if self.state.app_store.focus != AppStoreFocus::SearchBar {
-                    "Press / to search".into()
-                } else if self.state.app_store.search_query.is_empty() {
-                    "Type a few letters, such as \"clock\"".into()
-                } else {
-                    "Press Enter when you're done".into()
-                },
+                pick(&format!("Press {} to go back", self.keys(BACK)), "Tap Next when you're ready"),
             ),
             Finish => {
                 recap = if touch {
@@ -588,9 +609,9 @@ impl<'a> View<'a> {
                     ]
                 } else {
                     vec![
-                        ("Arrows".into(), "Move"),
-                        ("Enter".into(), "Open"),
-                        ("Backspace".into(), "Go back, or close an app"),
+                        (self.keys(MOVE_SHORT), "Move"),
+                        (self.keys(OPEN), "Open"),
+                        (self.keys(BACK), "Go back, or close an app"),
                         (self.toggle.clone(), "Navbar or main area"),
                         (self.switcher.clone(), "Switch apps"),
                         (self.task_manager.clone(), "Task Manager"),
@@ -615,5 +636,20 @@ fn fn_hint(binding: &str) -> &'static str {
         " On some laptops you need to hold Fn as well."
     } else {
         ""
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keys_given_another_job_are_left_out() {
+        let defaults = ["Tab", "Shift+Tab", "F12"];
+        assert_eq!(any_of(OPEN, &defaults), "Enter or E");
+        assert_eq!(any_of(UP_DOWN, &defaults), "↑/↓ or W/S");
+        assert_eq!(any_of(OPEN, &["Tab", "E", "None"]), "Enter");
+        assert_eq!(any_of(UP_DOWN, &["Down", ""]), "W/S");
+        assert_eq!(any_of(MOVE, &["W"]), "the arrow keys");
     }
 }

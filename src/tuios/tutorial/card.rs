@@ -134,8 +134,11 @@ fn lines(t: &Tutorial, view: &View, width: usize, accent: Color, glow: Color) ->
     if !text.recap.is_empty() {
         let column = text.recap.iter().map(|(key, _)| key.chars().count()).max().unwrap_or(0) + 2;
         for (key, what) in text.recap {
-            let pad = " ".repeat(column - key.chars().count());
-            out.push(CardLine::Text(Line::from(vec![Span::styled(key, bold), Span::raw(pad), Span::raw(what)])));
+            for (i, what) in wrap_text(what, width.saturating_sub(column)).into_iter().enumerate() {
+                let key = if i == 0 { key.clone() } else { String::new() };
+                let pad = " ".repeat(column - key.chars().count());
+                out.push(CardLine::Text(Line::from(vec![Span::styled(key, bold), Span::raw(pad), Span::raw(what)])));
+            }
         }
         out.push(CardLine::Blank);
     }
@@ -169,7 +172,7 @@ fn lines(t: &Tutorial, view: &View, width: usize, accent: Color, glow: Color) ->
         }
         if !text.hint.is_empty() {
             out.push(CardLine::Blank);
-            out.extend(wrapped(text.hint, width, dim));
+            out.extend(wrapped(&text.hint, width, dim));
         }
     }
     out

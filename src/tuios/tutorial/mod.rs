@@ -104,6 +104,8 @@ pub struct Tutorial {
     /// The app being used as the example, and its name.
     app: Option<SessionId>,
     app_label: String,
+    /// It is not one of tuiOS's own, so it is sent most keys itself.
+    app_installed: bool,
     /// Started by the tutorial itself after a skipped step, so closed again at the end.
     started_app: Option<SessionId>,
     /// Something more important is on screen, such as a ringing alarm.
@@ -122,6 +124,7 @@ impl Tutorial {
             note: None,
             app: None,
             app_label: String::new(),
+            app_installed: false,
             started_app: None,
             paused: false,
             started: Instant::now(),
@@ -266,6 +269,7 @@ impl Tutorial {
         if let Some(s) = c.sessions.foreground.and_then(|id| c.sessions.get(id)) {
             self.app = Some(s.id);
             self.app_label = s.label.clone();
+            self.app_installed = s.is_pty();
         }
     }
 
