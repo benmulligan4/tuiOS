@@ -1107,8 +1107,9 @@ fn execute_action(
             logging::info(&format!("Launching dashboard {} in embedded tuiOS mode", name));
             show_dashboard(state, name);
             if !cmd.is_empty() {
-                if let Some(id) = sessions.launch_pty(name, &label, SessionKind::Dashboard, &cmd) {
-                    sessions.touch(id);
+                match sessions.launch_pty(name, &label, SessionKind::Dashboard, &cmd) {
+                    Some(id) => sessions.touch(id),
+                    None => state.popup = Some((format!("Could not start {}", label), Instant::now())),
                 }
             }
         } else {
@@ -3788,21 +3789,12 @@ fn run_app() -> Exit {
     if let Some(meta) = dashboards.get(&default_dashboard) {
         let dash_type = meta.get("type").and_then(|t| t.as_str()).unwrap_or("");
         if dash_type == "installed" {
-            let source = meta.get("source").and_then(|s| s.as_str()).unwrap_or("global");
-            let cmd: Vec<String> = if source == "local" {
-                let local_bin = format!("downloads/dashboards/{}/target/release/{}", default_dashboard, default_dashboard);
-                if std::path::Path::new(&local_bin).exists() {
-                    vec![local_bin]
-                } else {
-                    meta.get("cmd").and_then(|c| c.as_array())
-                        .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                        .unwrap_or_default()
-                }
-            } else {
-                meta.get("cmd").and_then(|c| c.as_array())
-                    .map(|arr| arr.iter().filter_map(|v| v.as_str().map(|s| s.to_string())).collect())
-                    .unwrap_or_default()
-            };
+            let cmd = app_store::actions::resolve_launch_cmd(
+                &default_dashboard,
+                "Dashboard",
+                registered_apps.get(&default_dashboard),
+                Some(meta),
+            );
             let label = meta.get("label").and_then(|v| v.as_str()).unwrap_or(&default_dashboard).to_string();
             if !cmd.is_empty() {
                 sessions.launch_pty(&default_dashboard, &label, SessionKind::Dashboard, &cmd);

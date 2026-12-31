@@ -27,7 +27,8 @@ use crate::touch::hits;
 /// Manages a running installed app or dashboard subprocess.
 pub struct InstalledDashboard {
     label: String,
-    writer: Box<dyn Write + Send>,
+    /// Shared with the reader thread, which answers the app's terminal queries.
+    writer: Arc<Mutex<Box<dyn Write + Send>>>,
     master: Box<dyn MasterPty + Send>,
     child: Box<dyn Child + Send + Sync>,
     parser: Arc<Mutex<Parser>>,
@@ -42,16 +43,16 @@ pub struct InstalledDashboard {
 
 impl InstalledDashboard {
     /// Spawn the command in a PTY sized to `cols` x `rows`, keeping `scrollback`
-    /// lines of history that scroll off the top.
+    /// lines of history that scroll off the top. The error says why it would not start.
     pub fn start(
         label: &str,
         cmd: &[String],
         cols: u16,
         rows: u16,
         scrollback: usize,
-    ) -> Option<Self> {
+    ) -> Result<Self, String> {
         if cmd.is_empty() {
-            return None;
+            return Err("no command to run".into());
         }
         let (cols, rows) = (cols.max(10), rows.max(3));
 
@@ -63,7 +64,7 @@ impl InstalledDashboard {
                 pixel_width: 0,
                 pixel_height: 0,
             })
-            .ok()?;
+            .map_err(|e| format!("could not open a terminal: {e:#}"))?;
 
         let mut command = CommandBuilder::new(&cmd[0]);
         if cmd.len() > 1 {
@@ -75,24 +76,35 @@ impl InstalledDashboard {
         command.env("COLUMNS", cols.to_string());
         command.env("LINES", rows.to_string());
 
-        let child = pair.slave.spawn_command(command).ok()?;
+        let child = pair.slave.spawn_command(command).map_err(|e| format!("{e:#}"))?;
         drop(pair.slave); // Close slave side in parent
 
         let parser = Arc::new(Mutex::new(Parser::new(rows, cols, scrollback)));
         let parser_clone = Arc::clone(&parser);
 
-        let mut reader = pair.master.try_clone_reader().ok()?;
-        let writer = pair.master.take_writer().ok()?;
+        let mut reader = pair.master.try_clone_reader().map_err(|e| format!("could not read its output: {e:#}"))?;
+        let writer = pair.master.take_writer().map_err(|e| format!("could not send it input: {e:#}"))?;
+        let writer = Arc::new(Mutex::new(writer));
+        // Weak, so that dropping the session still closes the app's input
+        let reply_to = Arc::downgrade(&writer);
 
         // Background thread reads PTY output and feeds it to the vt100 parser
         let reader_handle = thread::spawn(move || {
             let mut buf = [0u8; 4096];
+            let mut queries = QueryScanner::default();
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) => break,
                     Ok(n) => {
-                        if let Ok(mut p) = parser_clone.lock() {
-                            p.process(&buf[..n]);
+                        let replies = match parser_clone.lock() {
+                            Ok(mut p) => process_output(&mut p, &mut queries, &buf[..n]),
+                            Err(_) => continue,
+                        };
+                        if replies.is_empty() {
+                            continue;
+                        }
+                        if let Some(writer) = reply_to.upgrade() {
+                            send(&writer, &replies);
                         }
                     }
                     Err(_) => break,
@@ -100,7 +112,7 @@ impl InstalledDashboard {
             }
         });
 
-        Some(Self {
+        Ok(Self {
             label: label.to_string(),
             writer,
             master: pair.master,
@@ -135,8 +147,7 @@ impl InstalledDashboard {
 
     /// Ask the app to quit the way a user would (Ctrl+C).
     pub fn interrupt(&mut self) {
-        let _ = self.writer.write_all(b"\x03");
-        let _ = self.writer.flush();
+        send(&self.writer, b"\x03");
     }
 
     /// Force the process to stop.
@@ -288,7 +299,7 @@ impl InstalledDashboard {
             Action::Tab => b"\t",
             Action::Quit => b"\x1b",
         };
-        let _ = self.writer.write_all(bytes);
+        send(&self.writer, bytes);
     }
 
     /// Forward a raw crossterm KeyEvent directly to the PTY.
@@ -342,7 +353,7 @@ impl InstalledDashboard {
             _ => return,
         };
 
-        let _ = self.writer.write_all(&bytes);
+        send(&self.writer, &bytes);
     }
 
     // ── Mouse and touch ──────────────────────────────────────────────────
@@ -361,8 +372,7 @@ impl InstalledDashboard {
             return;
         };
         if let Some(bytes) = encode_mouse(ev.kind, col, row, mode, encoding) {
-            let _ = self.writer.write_all(&bytes);
-            let _ = self.writer.flush();
+            send(&self.writer, &bytes);
         }
     }
 
@@ -385,7 +395,7 @@ impl InstalledDashboard {
     pub fn send_raw(&mut self, ch: char) {
         let mut buf = [0u8; 4];
         let s = ch.encode_utf8(&mut buf);
-        let _ = self.writer.write_all(s.as_bytes());
+        send(&self.writer, s.as_bytes());
     }
 }
 
@@ -394,6 +404,85 @@ impl Drop for InstalledDashboard {
         // Closing the master hangs the child up; make sure it really is gone
         self.kill();
     }
+}
+
+fn send(writer: &Mutex<Box<dyn Write + Send>>, bytes: &[u8]) {
+    if let Ok(mut w) = writer.lock() {
+        let _ = w.write_all(bytes);
+        let _ = w.flush();
+    }
+}
+
+// ── Terminal queries ─────────────────────────────────────────────────────────
+
+/// A question a program asks its terminal and may wait on. vt100 ignores these, so
+/// tuiOS has to answer. On Windows the console itself asks for the cursor position at
+/// startup and shows nothing of the app until it hears back.
+enum Query {
+    CursorPosition,
+    Status,
+    DeviceAttributes,
+}
+
+/// Finds queries in an app's output, including ones split between two reads.
+#[derive(Default)]
+struct QueryScanner {
+    seq: Vec<u8>,
+}
+
+impl QueryScanner {
+    /// Longer than any query answered here.
+    const MAX_LEN: usize = 8;
+
+    /// Take the next byte of output; returns the query it completes, if any.
+    fn push(&mut self, byte: u8) -> Option<Query> {
+        let query = match (self.seq.as_slice(), byte) {
+            (_, 0x1b) => {
+                self.seq.clear();
+                self.seq.push(byte);
+                return None;
+            }
+            ([0x1b], b'[') => {
+                self.seq.push(byte);
+                return None;
+            }
+            ([0x1b, b'[', ..], 0x20..=0x3f) if self.seq.len() < Self::MAX_LEN => {
+                self.seq.push(byte);
+                return None;
+            }
+            (b"\x1b[6", b'n') => Some(Query::CursorPosition),
+            (b"\x1b[5", b'n') => Some(Query::Status),
+            (b"\x1b[" | b"\x1b[0", b'c') => Some(Query::DeviceAttributes),
+            _ => None,
+        };
+        self.seq.clear();
+        query
+    }
+}
+
+/// Feed output to the virtual screen. Returns the replies to any queries in it, each
+/// worked out at the point the query was made.
+fn process_output(parser: &mut Parser, queries: &mut QueryScanner, output: &[u8]) -> Vec<u8> {
+    let mut replies = Vec::new();
+    let mut done = 0;
+    for (i, &byte) in output.iter().enumerate() {
+        let Some(query) = queries.push(byte) else { continue };
+        parser.process(&output[done..=i]);
+        done = i + 1;
+        match query {
+            Query::CursorPosition => {
+                let (row, col) = parser.screen().cursor_position();
+                // After filling a line the cursor sits one past the last column
+                let (_, cols) = parser.screen().size();
+                replies.extend(format!("\x1b[{};{}R", row + 1, (col + 1).min(cols)).into_bytes());
+            }
+            Query::Status => replies.extend(b"\x1b[0n"),
+            // A plain VT102: no sixel graphics or other extras
+            Query::DeviceAttributes => replies.extend(b"\x1b[?6c"),
+        }
+    }
+    parser.process(&output[done..]);
+    replies
 }
 
 /// An xterm mouse report, or None when the app's mode does not cover this event.
@@ -507,5 +596,39 @@ mod tests {
         assert_eq!(encode_mouse(UP, 0, 0, Mode::Press, Enc::Sgr), None);
         assert_eq!(encode_mouse(DRAG, 0, 0, Mode::PressRelease, Enc::Sgr), None);
         assert!(encode_mouse(DRAG, 0, 0, Mode::ButtonMotion, Enc::Sgr).is_some());
+    }
+
+    #[test]
+    fn queries_are_answered_from_where_they_were_asked() {
+        let mut parser = Parser::new(5, 10, 0);
+        let mut queries = QueryScanner::default();
+        let mut reply = |out: &[u8]| String::from_utf8(process_output(&mut parser, &mut queries, out)).unwrap();
+        assert_eq!(reply(b"\x1b[6n"), "\x1b[1;1R");
+        assert_eq!(reply(b"\r\nab\x1b[6ncd\x1b[6n"), "\x1b[2;3R\x1b[2;5R");
+        // Split between two reads
+        assert_eq!(reply(b"\x1b["), "");
+        assert_eq!(reply(b"6n"), "\x1b[2;5R");
+        // The cursor never reports a column that is off the screen
+        assert_eq!(reply(b"\r0123456789\x1b[6n"), "\x1b[2;10R");
+        assert_eq!(reply(b"\x1b[5n\x1b[c\x1b[0c"), "\x1b[0n\x1b[?6c\x1b[?6c");
+        // Not queries: colours, cursor moves, a long sequence ending like one, plain text
+        assert_eq!(reply(b"\x1b[31m\x1b[2;6H\x1b[1;2;3;4;5;6n\x1b[>c[6n"), "");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_app_waiting_on_a_query_gets_going() {
+        let script = "stty raw -echo; printf 'ab\\033[6n'; \
+                      r=$(dd bs=1 count=6 2>/dev/null | tail -c 5); printf ' got %s' \"$r\"; sleep 5";
+        let cmd = ["/bin/sh", "-c", script].map(String::from);
+        let app = InstalledDashboard::start("test", &cmd, 40, 5, 0).unwrap();
+        let screen = || app.parser.lock().unwrap().screen().contents();
+        for _ in 0..200 {
+            if screen().contains("got") {
+                break;
+            }
+            thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(screen().trim_end(), "ab got [1;3R");
     }
 }

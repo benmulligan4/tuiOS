@@ -1010,6 +1010,7 @@ pub fn install_dir_from_path(path: &str) -> String {
 ///
 /// Uses the binary that is actually present rather than assuming it is named
 /// after the app, and honours the saved PATH/Downloads run-source preference.
+/// Gives its full path, because cargo's bin directory is often not on `PATH`.
 /// Falls back to the stored `cmd` when nothing can be found on disk.
 pub fn resolve_launch_cmd(
     app_key: &str,
@@ -1027,16 +1028,16 @@ pub fn resolve_launch_cmd(
     let local = detect_local_install(app_key, category, &candidates);
 
     match (global, local) {
-        (Some((bin, _)), Some(local_path)) => {
+        (Some((_, global_path)), Some(local_path)) => {
             if get_run_source(app_key) == "local" {
                 logging::info(&format!("Running {} from Downloads source", app_key));
                 vec![local_path]
             } else {
                 logging::info(&format!("Running {} from PATH source", app_key));
-                vec![bin]
+                vec![global_path]
             }
         }
-        (Some((bin, _)), None) => vec![bin],
+        (Some((_, global_path)), None) => vec![global_path],
         (None, Some(local_path)) => vec![local_path],
         (None, None) => config_meta
             .or(registered_meta)
@@ -1162,15 +1163,17 @@ fn sh_join(cmd: &[String]) -> String {
     cmd.iter().map(|a| sh_quote(a)).collect::<Vec<_>>().join(" ")
 }
 
-/// A new terminal window starts in the user's home directory, so relative
-/// binary paths from `downloads/` must be made absolute before handing them over.
-fn absolutize(cmd: &[String]) -> Vec<String> {
+/// A new terminal, in its own window or in the container, starts in the user's home
+/// directory, so relative binary paths from `downloads/` must be made absolute before
+/// handing them over.
+pub fn absolutize(cmd: &[String]) -> Vec<String> {
     let mut out = cmd.to_vec();
     let Some(program) = out.first() else { return out };
     if !program.contains('/') && !program.contains('\\') {
         return out; // bare name, resolved via PATH
     }
-    if let Ok(abs) = std::fs::canonicalize(program) {
+    // Not `canonicalize`: its `\\?\` paths on Windows are not accepted everywhere
+    if let Ok(abs) = std::path::absolute(program) {
         out[0] = abs.to_string_lossy().to_string();
     }
     out
@@ -1718,6 +1721,25 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn installed_apps_launch_by_full_path() {
+        let meta = json!({ "cmd": ["sh"] });
+        let cmd = resolve_launch_cmd("sh", "Other", None, Some(&meta));
+        assert!(Path::new(&cmd[0]).is_absolute() && Path::new(&cmd[0]).is_file(), "{cmd:?}");
+    }
+
+    #[test]
+    fn only_relative_paths_are_made_absolute() {
+        let program = |p: &str| absolutize(&[p.to_string(), "./arg".to_string()]);
+        for path in ["./downloads/app", "downloads/app"] {
+            let cmd = program(path);
+            assert_eq!(Path::new(&cmd[0]), std::env::current_dir().unwrap().join("downloads").join("app"));
+            assert_eq!(cmd[1], "./arg");
+        }
+        assert_eq!(program("app")[0], "app");
     }
 
     #[cfg(unix)]
